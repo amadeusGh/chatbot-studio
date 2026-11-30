@@ -1,6 +1,6 @@
 <div align="center">
 
-# TeleBot Studio
+# ChatBot Studio
 
 **The control room for AI Telegram bots.**
 
@@ -13,7 +13,7 @@ Build, launch and supervise bots that keep answering when the AI provider doesn'
 ![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)
 ![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)
 
-<img src="docs/screenshots/hero.png" alt="TeleBot Studio dashboard with bot health, message activity and the reply queue" width="100%" />
+<img src="docs/screenshots/hero.png" alt="ChatBot Studio dashboard with bot health, message activity and the reply queue" width="100%" />
 
 <sub>Dashboard · live bot health, message activity, AI queue and the conversations that need a human.</sub>
 
@@ -38,7 +38,7 @@ arrives:
 - Product knowledge lives in a PDF, a Notion page and someone's head.
 - There is no audit trail when a bot misbehaves.
 
-**TeleBot Studio is the missing operations layer.** It gives every AI Telegram bot
+**ChatBot Studio is the missing operations layer.** It gives every AI Telegram bot
 a durable queue, a crash-safe worker, a knowledge base, conversation history, a
 manual takeover path and a full audit trail — behind a fast admin interface you
 can actually run.
@@ -341,5 +341,4 @@ hardening notes.
 [MIT](LICENSE) — use it, fork it, ship it.
 
 <div align="center">
-<sub>Built as a portfolio project to show how a small AI product can be operated, not just demoed.</sub>
 </div>
