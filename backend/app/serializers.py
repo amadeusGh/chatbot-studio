@@ -8,8 +8,10 @@ from .models import (
     AIJob,
     Bot,
     BotRuntime,
+    CannedResponse,
     ContextFile,
     Conversation,
+    ConversationTag,
     EventLog,
     Message,
     Subscriber,
@@ -134,6 +136,7 @@ def serialize_conversation(
     bot: Bot | None = None,
     last_message: Message | None = None,
     pending_job: AIJob | None = None,
+    tags: list[ConversationTag] | None = None,
 ) -> dict[str, Any]:
     data: dict[str, Any] = {
         "id": conversation.id,
@@ -157,6 +160,7 @@ def serialize_conversation(
             if pending_job
             else None
         ),
+        "tags": [serialize_tag(t) for t in tags] if tags else [],
     }
     if bot is not None:
         data["bot"] = {
@@ -214,3 +218,11 @@ def serialize_context_file(file: ContextFile, *, include_content: bool = True) -
     if include_content:
         data["content"] = file.content
     return data
+
+
+def serialize_tag(tag: ConversationTag) -> dict[str, Any]:
+    return {"id": tag.id, "name": tag.name, "color": tag.color}
+
+
+def serialize_canned(canned: CannedResponse) -> dict[str, Any]:
+    return {"id": canned.id, "title": canned.title, "text": canned.text}

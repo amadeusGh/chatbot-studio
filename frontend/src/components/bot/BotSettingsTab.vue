@@ -1,5 +1,5 @@
 <script setup>
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import Icon from '../Icon.vue'
 import CopyField from '../CopyField.vue'
 import { api } from '../../lib/api'
@@ -24,6 +24,16 @@ const showKey = ref(false)
 const tokenValue = ref('')
 const keyValue = ref('')
 const clearKey = ref(false)
+
+// Canned responses
+const cannedList = ref([])
+const cannedTitle = ref('')
+const cannedText = ref('')
+const cannedBusy = ref(false)
+
+// Webhook test
+const webhookTesting = ref(false)
+const webhookResult = ref('')
 
 const providers = ['openai', 'openrouter', 'ollama', 'anthropic', 'custom']
 
@@ -66,6 +76,10 @@ function reset() {
 }
 
 watch(() => props.bot.id, reset, { immediate: true })
+
+onMounted(() => {
+  loadCanned()
+})
 
 const running = computed(() => props.bot.desired_state === 'running')
 const tokenHint = computed(() => props.bot.token_hint || 'No token stored')
@@ -133,6 +147,53 @@ async function save() {
   }
 }
 
+async function loadCanned() {
+  try {
+    const data = await api.get(`/api/bots/${props.bot.id}/canned`)
+    cannedList.value = data.items
+  } catch { /* ignore */}
+}
+
+async function saveCanned() {
+  if (!cannedTitle.value.trim()) return
+  cannedBusy.value = true
+  try {
+    await api.post(`/api/bots/${props.bot.id}/canned`, { title: cannedTitle.value.trim(), text: cannedText.value })
+    cannedTitle.value = ''
+    cannedText.value = ''
+    await loadCanned()
+    toast.success('Quick reply saved')
+  } catch (err) {
+    toast.error(err.message)
+  } finally {
+    cannedBusy.value = false
+  }
+}
+
+async function deleteCanned(id) {
+  try {
+    await api.delete(`/api/bots/${props.bot.id}/canned/${id}`)
+    await loadCanned()
+    toast.success('Quick reply deleted')
+  } catch (err) {
+    toast.error(err.message)
+  }
+}
+
+async function testWebhook() {
+  webhookTesting.value = true
+  webhookResult.value = ''
+  try {
+    const data = await api.post(`/api/bots/${props.bot.id}/webhook/test`, {})
+    webhookResult.value = '✅ Webhook responded with 200 OK. Your endpoint is reachable.'
+    toast.success('Webhook test succeeded')
+  } catch (err) {
+    webhookResult.value = '❌ ' + err.message
+  } finally {
+    webhookTesting.value = false
+  }
+}
+
 async function removeBot() {
   const ok = await confirm.ask({
     title: `Delete “${props.bot.name}”?`,
@@ -168,6 +229,10 @@ async function removeBot() {
       <button type="button" :class="{ active: section === 'behavior' }" @click="section = 'behavior'">
         <Icon name="message" :size="13" style="margin-right: 4px; vertical-align: -2px" />
         Behavior
+      </button>
+      <button type="button" :class="{ active: section === 'canned' }" @click="section = 'canned'; loadCanned()">
+        <Icon name="zap" :size="13" style="margin-right: 4px; vertical-align: -2px" />
+        Quick replies
       </button>
     </div>
 
@@ -274,6 +339,20 @@ async function removeBot() {
               <div class="hint">
                 The worker registers this URL automatically. Use the Overview tab to re-register it
                 manually.
+              </div>
+              <button
+                v-if="bot.webhook_url"
+                class="btn btn-secondary btn-sm mt-8"
+                type="button"
+                :disabled="webhookTesting"
+                @click="testWebhook"
+              >
+                <span v-if="webhookTesting" class="spinner" style="width: 13px; height: 13px"></span>
+                <Icon v-else name="zap" :size="13" />
+                {{ webhookTesting ? 'Testing…' : 'Send test update' }}
+              </button>
+              <div v-if="webhookResult" class="tiny mt-8" :style="{ color: webhookResult.startsWith('✅') ? 'var(--green)' : 'var(--red)' }">
+                {{ webhookResult }}
               </div>
             </div>
           </div>
@@ -383,6 +462,76 @@ async function removeBot() {
               Without a model and base URL, incoming messages are flagged for a manual reply
               instead of being sent to an AI provider.
             </span>
+          </div>
+        </div>
+      </div>
+
+      <div v-show="section === 'canned'" class="card">
+        <div class="card-header">
+          <div>
+            <h3>Quick replies</h3>
+            <div class="sub">Reusable templates to answer common questions in one click</div>
+          </div>
+          <span class="badge" :class="cannedList.length ? 'badge--green' : 'badge--gray'">
+            <span class="dot"></span> {{ cannedList.length }} saved
+          </span>
+        </div>
+        <div class="card-body">
+          <div class="field">
+            <label class="label">New quick reply</label>
+            <input
+              v-model="cannedTitle"
+              class="input"
+              style="margin-bottom: 8px"
+              placeholder="Title (e.g. Refund info, Opening hours)"
+            />
+            <textarea
+              v-model="cannedText"
+              class="textarea"
+              rows="3"
+              placeholder="Response text…"
+            ></textarea>
+            <div class="hint">
+              Saved here as templates. Use them from the Chats tab to send a reply to any
+              conversation instantly.
+            </div>
+            <button
+              class="btn btn-primary btn-sm mt-8"
+              type="button"
+              :disabled="!cannedTitle.trim() || cannedBusy"
+              @click="saveCanned"
+            >
+              <span v-if="cannedBusy" class="spinner"></span>
+              <Icon v-else name="plus" :size="14" />
+              Save quick reply
+            </button>
+          </div>
+
+          <hr style="border: none; border-top: 1px solid var(--border); margin: 18px 0" />
+
+          <div class="field">
+            <label class="label">Saved quick replies</label>
+            <div v-if="cannedList.length" style="display: flex; flex-direction: column; gap: 8px">
+              <div
+                v-for="item in cannedList"
+                :key="item.id"
+                style="padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px"
+              >
+                <div style="min-width: 0">
+                  <div class="strong">{{ item.title }}</div>
+                  <div class="tiny muted truncate mt-4">{{ item.text || '(empty)' }}</div>
+                </div>
+                <button
+                  class="btn btn-ghost btn-icon btn-sm"
+                  type="button"
+                  :title="'Delete'"
+                  @click="deleteCanned(item.id)"
+                >
+                  <Icon name="trash" :size="13" />
+                </button>
+              </div>
+            </div>
+            <div v-else class="tiny muted">No quick replies yet. Create one above.</div>
           </div>
         </div>
       </div>

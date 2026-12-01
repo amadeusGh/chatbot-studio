@@ -17,6 +17,9 @@ from ..models import (
     BotRuntime,
     ContextFile,
     Conversation,
+    ConversationTag,
+    ConversationTagMap,
+    CannedResponse,
     EventLog,
     Message,
     OutboxMessage,
@@ -622,3 +625,329 @@ def bot_stats(
         "context_files": len(get_context_files(db, bot.id)),
         "generated_at": iso(utcnow()),
     }
+
+
+# ---------- Conversation Tags ----------
+
+@router.get("/{bot_id}/tags")
+def list_tags(
+    bot_id: int,
+    db: Session = Depends(get_db),
+    _admin: Admin = Depends(get_current_admin),
+):
+    get_bot(db, bot_id)
+    tags = list(
+        db.scalars(
+            select(ConversationTag)
+            .where(ConversationTag.bot_id == bot_id)
+            .order_by(ConversationTag.name)
+        )
+    )
+    return {"items": [{"id": t.id, "name": t.name, "color": t.color} for t in tags]}
+
+
+@router.post("/{bot_id}/tags")
+def create_tag(
+    bot_id: int,
+    payload: dict,
+    db: Session = Depends(get_db),
+    admin: Admin = Depends(get_current_admin),
+):
+    get_bot(db, bot_id)
+    name = (payload.get("name") or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Name is required")
+    color = payload.get("color") or "#6366f1"
+    tag = ConversationTag(bot_id=bot_id, name=name, color=color)
+    db.add(tag)
+    log_event(
+        db,
+        "tag.created",
+        bot_id=bot_id,
+        actor_type="admin",
+        actor_id=admin.id,
+        message=f"Created conversation tag '{name}'",
+        details={"tag_id": tag.id},
+    )
+    db.commit()
+    return {"id": tag.id, "name": tag.name, "color": tag.color}
+
+
+@router.patch("/{bot_id}/tags/{tag_id}")
+def update_tag(
+    bot_id: int,
+    tag_id: int,
+    payload: dict,
+    db: Session = Depends(get_db),
+    admin: Admin = Depends(get_current_admin),
+):
+    tag = db.get(ConversationTag, tag_id)
+    if tag is None or tag.bot_id != bot_id:
+        raise HTTPException(status_code=404, detail="Tag not found")
+    if "name" in payload and payload["name"]:
+        tag.name = payload["name"].strip()
+    if "color" in payload and payload["color"]:
+        tag.color = payload["color"]
+    log_event(
+        db,
+        "tag.updated",
+        bot_id=bot_id,
+        actor_type="admin",
+        actor_id=admin.id,
+        message=f"Updated conversation tag '{tag.name}'",
+    )
+    db.commit()
+    return {"id": tag.id, "name": tag.name, "color": tag.color}
+
+
+@router.delete("/{bot_id}/tags/{tag_id}")
+def delete_tag(
+    bot_id: int,
+    tag_id: int,
+    db: Session = Depends(get_db),
+    admin: Admin = Depends(get_current_admin),
+):
+    tag = db.get(ConversationTag, tag_id)
+    if tag is None or tag.bot_id != bot_id:
+        raise HTTPException(status_code=404, detail="Tag not found")
+    name = tag.name
+    db.delete(tag)
+    log_event(
+        db,
+        "tag.deleted",
+        bot_id=bot_id,
+        actor_type="admin",
+        actor_id=admin.id,
+        message=f"Deleted conversation tag '{name}'",
+    )
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/{bot_id}/conversations/{conversation_id}/tags/{tag_id}")
+def add_tag_to_conversation(
+    bot_id: int,
+    conversation_id: int,
+    tag_id: int,
+    db: Session = Depends(get_db),
+    admin: Admin = Depends(get_current_admin),
+):
+    conv = db.get(Conversation, conversation_id)
+    if conv is None or conv.bot_id != bot_id:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    tag = db.get(ConversationTag, tag_id)
+    if tag is None or tag.bot_id != bot_id:
+        raise HTTPException(status_code=404, detail="Tag not found")
+    exists = db.scalar(
+        select(ConversationTagMap).where(
+            ConversationTagMap.conversation_id == conversation_id,
+            ConversationTagMap.tag_id == tag_id,
+        )
+    )
+    if not exists:
+        db.add(ConversationTagMap(conversation_id=conversation_id, tag_id=tag_id))
+        log_event(
+            db,
+            "tag.assigned",
+            bot_id=bot_id,
+            actor_type="admin",
+            actor_id=admin.id,
+            message=f"Assigned tag '{tag.name}' to conversation {conversation_id}",
+        )
+        db.commit()
+    return {"ok": True}
+
+
+@router.delete("/{bot_id}/conversations/{conversation_id}/tags/{tag_id}")
+def remove_tag_from_conversation(
+    bot_id: int,
+    conversation_id: int,
+    tag_id: int,
+    db: Session = Depends(get_db),
+    admin: Admin = Depends(get_current_admin),
+):
+    mapping = db.scalar(
+        select(ConversationTagMap).where(
+            ConversationTagMap.conversation_id == conversation_id,
+            ConversationTagMap.tag_id == tag_id,
+        )
+    )
+    if mapping:
+        db.delete(mapping)
+        tag = db.get(ConversationTag, tag_id)
+        log_event(
+            db,
+            "tag.removed",
+            bot_id=bot_id,
+            actor_type="admin",
+            actor_id=admin.id,
+            message=f"Removed tag '{tag.name}' from conversation {conversation_id}",
+        )
+        db.commit()
+    return {"ok": True}
+
+
+# ---------- Canned Responses ----------
+
+@router.get("/{bot_id}/canned")
+def list_canned(
+    bot_id: int,
+    db: Session = Depends(get_db),
+    _admin: Admin = Depends(get_current_admin),
+):
+    get_bot(db, bot_id)
+    items = list(
+        db.scalars(
+            select(CannedResponse)
+            .where(CannedResponse.bot_id == bot_id)
+            .order_by(CannedResponse.title)
+        )
+    )
+    return {"items": [{"id": i.id, "title": i.title, "text": i.text} for i in items]}
+
+
+@router.post("/{bot_id}/canned")
+def create_canned(
+    bot_id: int,
+    payload: dict,
+    db: Session = Depends(get_db),
+    admin: Admin = Depends(get_current_admin),
+):
+    get_bot(db, bot_id)
+    title = (payload.get("title") or "").strip()
+    text = payload.get("text") or ""
+    if not title:
+        raise HTTPException(status_code=400, detail="Title is required")
+    item = CannedResponse(bot_id=bot_id, title=title, text=text)
+    db.add(item)
+    log_event(
+        db,
+        "canned.created",
+        bot_id=bot_id,
+        actor_type="admin",
+        actor_id=admin.id,
+        message=f"Created canned response '{title}'",
+    )
+    db.commit()
+    return {"id": item.id, "title": item.title, "text": item.text}
+
+
+@router.patch("/{bot_id}/canned/{item_id}")
+def update_canned(
+    bot_id: int,
+    item_id: int,
+    payload: dict,
+    db: Session = Depends(get_db),
+    admin: Admin = Depends(get_current_admin),
+):
+    item = db.get(CannedResponse, item_id)
+    if item is None or item.bot_id != bot_id:
+        raise HTTPException(status_code=404, detail="Canned response not found")
+    if "title" in payload and payload["title"]:
+        item.title = payload["title"].strip()
+    if "text" in payload:
+        item.text = payload["text"]
+    log_event(
+        db,
+        "canned.updated",
+        bot_id=bot_id,
+        actor_type="admin",
+        actor_id=admin.id,
+        message=f"Updated canned response '{item.title}'",
+    )
+    db.commit()
+    return {"id": item.id, "title": item.title, "text": item.text}
+
+
+@router.delete("/{bot_id}/canned/{item_id}")
+def delete_canned(
+    bot_id: int,
+    item_id: int,
+    db: Session = Depends(get_db),
+    admin: Admin = Depends(get_current_admin),
+):
+    item = db.get(CannedResponse, item_id)
+    if item is None or item.bot_id != bot_id:
+        raise HTTPException(status_code=404, detail="Canned response not found")
+    title = item.title
+    db.delete(item)
+    log_event(
+        db,
+        "canned.deleted",
+        bot_id=bot_id,
+        actor_type="admin",
+        actor_id=admin.id,
+        message=f"Deleted canned response '{title}'",
+    )
+    db.commit()
+    return {"ok": True}
+
+
+# ---------- Webhook URL Tester ----------
+
+@router.post("/{bot_id}/webhook/test")
+async def test_webhook_url(
+    bot_id: int,
+    payload: dict,
+    db: Session = Depends(get_db),
+    admin: Admin = Depends(get_current_admin),
+):
+    """Send a fake update to the bot's webhook URL to test it."""
+    bot = get_bot(db, bot_id)
+    if bot.launch_mode != "webhook":
+        raise HTTPException(status_code=400, detail="This bot is using long polling")
+    base = public_base_url(db)
+    if not base:
+        raise HTTPException(status_code=400, detail="Public base URL is not configured")
+    url = f"{base}/api/webhooks/telegram/{bot.id}/{bot.webhook_secret}"
+    try:
+        import httpx
+        test_update = {
+            "update_id": 999999,
+            "message": {
+                "message_id": 1,
+                "date": int(utcnow().timestamp()),
+                "chat": {"id": 123456, "type": "private", "first_name": "Test", "username": "testuser"},
+                "from": {"id": 123456, "is_bot": False, "first_name": "Test", "username": "testuser"},
+                "text": "/start",
+            },
+        }
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.post(url, json=test_update)
+        if resp.status_code == 200:
+            log_event(
+                db,
+                "webhook.test_ok",
+                bot_id=bot.id,
+                actor_type="admin",
+                actor_id=admin.id,
+                message="Webhook test succeeded",
+                details={"url": url, "status": resp.status_code},
+            )
+            db.commit()
+            return {"ok": True, "status": resp.status_code, "response": resp.json()}
+        else:
+            log_event(
+                db,
+                "webhook.test_failed",
+                level="error",
+                bot_id=bot.id,
+                actor_type="admin",
+                actor_id=admin.id,
+                message=f"Webhook test failed: {resp.status_code}",
+                details={"url": url, "status": resp.status_code, "body": resp.text[:500]},
+            )
+            db.commit()
+            raise HTTPException(status_code=400, detail=f"Webhook returned {resp.status_code}: {resp.text[:200]}")
+    except httpx.RequestError as exc:
+        log_event(
+            db,
+            "webhook.test_failed",
+            level="error",
+            bot_id=bot.id,
+            actor_type="admin",
+            actor_id=admin.id,
+            message=f"Webhook test connection failed: {exc}",
+        )
+        db.commit()
+        raise HTTPException(status_code=400, detail=f"Connection failed: {exc}")

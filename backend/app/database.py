@@ -56,6 +56,45 @@ def init_db() -> None:
 
     models.Base.metadata.create_all(bind=engine)
 
+    # Create FTS5 virtual table for message search (idempotent)
+    with engine.connect() as conn:
+        conn.exec_driver_sql(
+            """
+            CREATE VIRTUAL TABLE IF NOT EXISTS message_search USING fts5(
+                message_id UNINDEXED,
+                bot_id UNINDEXED,
+                conversation_id UNINDEXED,
+                text,
+                sender UNINDEXED,
+                created_at UNINDEXED
+            )
+            """
+        )
+        # Insert trigger: keeps FTS in sync with new messages
+        conn.exec_driver_sql(
+            """
+            CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
+                INSERT INTO message_search(message_id, bot_id, conversation_id, text, sender, created_at)
+                VALUES (new.id, new.bot_id, new.conversation_id, new.text, new.sender, new.created_at);
+            END;
+            """
+        )
+        conn.commit()
+
+    # Backfill existing messages into FTS (run once per init on an empty FTS table)
+    with engine.connect() as conn:
+        fts_empty = conn.exec_driver_sql(
+            "SELECT count(*) FROM message_search"
+        ).scalar() or 0
+        if fts_empty == 0:
+            conn.exec_driver_sql(
+                """
+                INSERT INTO message_search(message_id, bot_id, conversation_id, text, sender, created_at)
+                SELECT id, bot_id, conversation_id, text, sender, created_at FROM messages
+                """
+            )
+            conn.commit()
+
     with session_scope() as db:
         admin = db.query(Admin).filter(Admin.username == "admin").first()
         if admin is None:

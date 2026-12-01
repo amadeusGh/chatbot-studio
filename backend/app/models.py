@@ -17,7 +17,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from .database import utcnow
 
@@ -114,6 +114,18 @@ class ContextFile(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
+class CannedResponse(Base):
+    __tablename__ = "canned_responses"
+    __table_args__ = (Index("ix_canned_bot", "bot_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    bot_id: Mapped[int] = mapped_column(ForeignKey("bots.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(120), nullable=False)
+    text: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
 class Subscriber(Base):
     __tablename__ = "subscribers"
     __table_args__ = (UniqueConstraint("bot_id", "telegram_id", name="uq_subscriber_bot_tg"),)
@@ -130,6 +142,35 @@ class Subscriber(Base):
     first_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     last_message_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class ConversationTag(Base):
+    __tablename__ = "conversation_tags"
+    __table_args__ = (UniqueConstraint("bot_id", "name", name="uq_tag_bot_name"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    bot_id: Mapped[int] = mapped_column(ForeignKey("bots.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(50), nullable=False)
+    color: Mapped[str] = mapped_column(String(7), default="#6366f1")  # hex color
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    conversations: Mapped[list["Conversation"]] = relationship(
+        "Conversation", secondary="conversation_tag_map", back_populates="tags"
+    )
+
+
+class ConversationTagMap(Base):
+    __tablename__ = "conversation_tag_map"
+    __table_args__ = (UniqueConstraint("conversation_id", "tag_id", name="uq_conv_tag"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    conversation_id: Mapped[int] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), index=True
+    )
+    tag_id: Mapped[int] = mapped_column(
+        ForeignKey("conversation_tags.id", ondelete="CASCADE"), index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class Conversation(Base):
@@ -153,6 +194,10 @@ class Conversation(Base):
     last_outbound_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     context_reset_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    tags: Mapped[list["ConversationTag"]] = relationship(
+        "ConversationTag", secondary="conversation_tag_map", back_populates="conversations"
+    )
 
 
 class Message(Base):

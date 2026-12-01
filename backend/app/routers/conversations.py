@@ -4,17 +4,18 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
 from ..database import utcnow
 from ..deps import get_current_admin, get_db
-from ..models import AIJob, Admin, Bot, Conversation, Message, Subscriber
+from ..models import AIJob, Admin, Bot, Conversation, ConversationTag, ConversationTagMap, Message, Subscriber
 from ..schemas import AdminMessageIn, ConversationUpdateIn
 from ..serializers import (
     serialize_conversation,
     serialize_message,
     serialize_subscriber,
+    serialize_tag,
 )
 from ..services.ai import ai_is_configured
 from ..services.handling import (
@@ -151,6 +152,18 @@ def list_conversations(
         ):
             pending[job.conversation_id] = job
 
+    # Load tags for conversations
+    tags_map: dict[int, list[ConversationTag]] = {}
+    if conversation_ids:
+        from sqlalchemy.orm import joinedload
+        tag_rows = db.execute(
+            select(ConversationTagMap, ConversationTag)
+            .join(ConversationTag, ConversationTag.id == ConversationTagMap.tag_id)
+            .where(ConversationTagMap.conversation_id.in_(conversation_ids))
+        ).all()
+        for mapping, tag in tag_rows:
+            tags_map.setdefault(mapping.conversation_id, []).append(tag)
+
     return {
         "items": [
             serialize_conversation(
@@ -159,6 +172,7 @@ def list_conversations(
                 bot=bot,
                 last_message=last_messages.get(conversation.id),
                 pending_job=pending.get(conversation.id),
+                tags=tags_map.get(conversation.id, []),
             )
             for conversation, subscriber in rows
         ],
@@ -213,6 +227,13 @@ def get_conversation(
         rows = rows[:limit]
         rows.reverse()
 
+    # Load tags for this conversation
+    conv_tags = db.execute(
+        select(ConversationTag)
+        .join(ConversationTagMap, ConversationTag.id == ConversationTagMap.tag_id)
+        .where(ConversationTagMap.conversation_id == conversation.id)
+    ).scalars().all()
+
     return {
         "conversation": serialize_conversation(
             conversation,
@@ -220,6 +241,7 @@ def get_conversation(
             bot=bot,
             last_message=rows[-1] if rows else None,
             pending_job=_pending_job(db, conversation.id),
+            tags=conv_tags,
         ),
         "messages": [serialize_message(message) for message in rows],
         "has_more": has_more,
@@ -452,4 +474,96 @@ def get_subscriber(
     return {
         "subscriber": serialize_subscriber(subscriber),
         "conversation_id": conversation.id if conversation else None,
+    }
+
+
+@router.get("/bots/{bot_id}/messages/search")
+def search_messages(
+    bot_id: int,
+    q: str = "",
+    page: int = 1,
+    page_size: int = 30,
+    db: Session = Depends(get_db),
+    _admin: Admin = Depends(get_current_admin),
+):
+    """Full-text search messages using FTS5."""
+    bot = db.get(Bot, bot_id)
+    if bot is None:
+        raise HTTPException(status_code=404, detail="Bot not found")
+
+    page = max(1, page)
+    page_size = max(1, min(page_size, 100))
+
+    if not q.strip():
+        return {"items": [], "total": 0, "page": page, "page_size": page_size, "pages": 0}
+
+    # Use FTS5 MATCH query
+    fts_query = f'"{q.strip()}"'
+    try:
+        total = db.scalar(
+            text(
+                "SELECT count(*) FROM message_search WHERE message_search MATCH :q AND bot_id = :bot_id"
+            ),
+            {"q": fts_query, "bot_id": bot_id},
+        ) or 0
+    except Exception:
+        # Fallback to LIKE if FTS fails
+        total = db.scalar(
+            select(func.count(Message.id)).where(
+                Message.bot_id == bot_id,
+                Message.text.ilike(f"%{q.strip()}%"),
+            )
+        ) or 0
+
+    try:
+        rows = db.execute(
+            text(
+                """
+                SELECT ms.message_id, ms.bot_id, ms.conversation_id, ms.text, ms.sender, ms.created_at
+                FROM message_search ms
+                WHERE ms MATCH :q AND ms.bot_id = :bot_id
+                ORDER BY ms.created_at DESC
+                LIMIT :limit OFFSET :offset
+                """
+            ),
+            {"q": fts_query, "bot_id": bot_id, "limit": page_size, "offset": (page - 1) * page_size},
+        ).all()
+    except Exception:
+        rows = db.execute(
+            select(Message).where(
+                Message.bot_id == bot_id,
+                Message.text.ilike(f"%{q.strip()}%"),
+            ).order_by(Message.created_at.desc()).limit(page_size).offset((page - 1) * page_size)
+        ).scalars().all()
+
+    # Get conversation and subscriber info for each message
+    results = []
+    for row in rows:
+        msg_id = row.message_id if hasattr(row, 'message_id') else row.id
+        message = db.get(Message, msg_id)
+        if message:
+            conv = db.get(Conversation, message.conversation_id)
+            sub = db.get(Subscriber, message.subscriber_id) if conv else None
+            results.append({
+                "id": message.id,
+                "text": message.text,
+                "sender": message.sender,
+                "direction": message.direction,
+                "created_at": message.created_at.isoformat() + "Z" if message.created_at else None,
+                "conversation": {
+                    "id": conv.id if conv else None,
+                    "subscriber": {
+                        "id": sub.id if sub else None,
+                        "name": f"{sub.first_name or ''} {sub.last_name or ''}".strip() or f"User {sub.telegram_id}" if sub else "Unknown",
+                        "username": sub.username if sub else None,
+                    } if conv else None,
+                },
+            })
+
+    return {
+        "items": results,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "pages": max(1, (total + page_size - 1) // page_size),
     }

@@ -28,6 +28,16 @@ const search = ref('')
 const listLoading = ref(true)
 const listError = ref('')
 
+// Search messages modal
+const searchModalOpen = ref(false)
+const searchQuery = ref('')
+const searchResults = ref([])
+const searchTotal = ref(0)
+const searchPage = ref(1)
+const searchPages = ref(1)
+const searchLoading = ref(false)
+const searchError = ref('')
+
 const selectedId = ref(null)
 const conversation = ref(null)
 const messages = ref([])
@@ -52,6 +62,16 @@ const needsReply = computed(() => Boolean(conversation.value?.needs_reply))
 const pendingJob = computed(() => conversation.value?.pending_job || null)
 const botRunning = computed(() => props.bot.status === 'running')
 const subscriber = computed(() => conversation.value?.subscriber || null)
+const botTags = ref([])
+const cannedResponses = ref([])
+const tagModalOpen = ref(false)
+const cannedModalOpen = ref(false)
+const tagLoading = ref(false)
+const cannedLoading = ref(false)
+const newTagName = ref('')
+const newTagColor = ref('#6366f1')
+const newCannedTitle = ref('')
+const newCannedText = ref('')
 
 const rows = computed(() => {
   const result = []
@@ -158,6 +178,8 @@ async function loadConversation(id, { silent = false } = {}) {
   try {
     const data = await api.get(`/api/conversations/${id}?limit=60`)
     if (selectedId.value !== id) return
+    // Load tags and canned responses for this bot
+    await Promise.all([loadTags(), loadCanned()])
     olderLoaded.value = false
     applyConversation(data)
   } catch (err) {
@@ -387,6 +409,147 @@ onUnmounted(() => {
   if (pollTimer) window.clearInterval(pollTimer)
   if (searchTimer) window.clearTimeout(searchTimer)
 })
+
+// Tags
+async function loadTags() {
+  tagLoading.value = true
+  try {
+    const data = await api.get(`/api/bots/${props.bot.id}/tags`)
+    botTags.value = data.items
+  } catch (err) {
+    toast.error(err.message)
+  } finally {
+    tagLoading.value = false
+  }
+}
+
+async function createTag() {
+  const name = newTagName.value.trim()
+  if (!name) return
+  try {
+    await api.post(`/api/bots/${props.bot.id}/tags`, { name, color: newTagColor.value })
+    newTagName.value = ''
+    newTagColor.value = '#6366f1'
+    await loadTags()
+    toast.success('Tag created')
+  } catch (err) {
+    toast.error(err.message)
+  }
+}
+
+async function deleteTag(tagId) {
+  try {
+    await api.delete(`/api/bots/${props.bot.id}/tags/${tagId}`)
+    await loadTags()
+    toast.success('Tag deleted')
+  } catch (err) {
+    toast.error(err.message)
+  }
+}
+
+async function toggleTag(conversationId, tagId, assigned) {
+  try {
+    if (assigned) {
+      await api.delete(`/api/bots/${props.bot.id}/conversations/${conversationId}/tags/${tagId}`)
+    } else {
+      await api.post(`/api/bots/${props.bot.id}/conversations/${conversationId}/tags/${tagId}`)
+    }
+    // Reload conversation to get updated tags
+    if (selectedId.value === conversationId) await loadConversation(conversationId, { silent: true })
+    loadConversations({ silent: true })
+  } catch (err) {
+    toast.error(err.message)
+  }
+}
+
+// Canned Responses
+async function loadCanned() {
+  cannedLoading.value = true
+  try {
+    const data = await api.get(`/api/bots/${props.bot.id}/canned`)
+    cannedResponses.value = data.items
+  } catch (err) {
+    toast.error(err.message)
+  } finally {
+    cannedLoading.value = false
+  }
+}
+
+async function createCanned() {
+  const title = newCannedTitle.value.trim()
+  if (!title) return
+  try {
+    await api.post(`/api/bots/${props.bot.id}/canned`, { title, text: newCannedText.value })
+    newCannedTitle.value = ''
+    newCannedText.value = ''
+    await loadCanned()
+    toast.success('Quick reply created')
+  } catch (err) {
+    toast.error(err.message)
+  }
+}
+
+async function deleteCanned(itemId) {
+  try {
+    await api.delete(`/api/bots/${props.bot.id}/canned/${itemId}`)
+    await loadCanned()
+    toast.success('Quick reply deleted')
+  } catch (err) {
+    toast.error(err.message)
+  }
+}
+
+function insertCanned(text) {
+  text.value = text
+  send()
+}
+
+// Search Messages
+async function searchMessages() {
+  if (!searchQuery.value.trim()) return
+  searchLoading.value = true
+  searchError.value = ''
+  try {
+    const data = await api.get(`/api/bots/${props.bot.id}/messages/search`, {
+      q: searchQuery.value,
+      page: searchPage.value,
+      page_size: 20
+    })
+    searchResults.value = data.items
+    searchTotal.value = data.total
+    searchPages.value = data.pages
+  } catch (err) {
+    searchError.value = err.message
+  } finally {
+    searchLoading.value = false
+  }
+}
+
+function openSearchModal() {
+  searchModalOpen.value = true
+  searchQuery.value = ''
+  searchResults.value = []
+  searchPage.value = 1
+}
+
+function searchPageChange(delta) {
+  const next = searchPage.value + delta
+  if (next < 1 || next > searchPages.value) return
+  searchPage.value = next
+  searchMessages()
+}
+
+// Webhook test
+async function testWebhook() {
+  try {
+    const data = await api.post(`/api/bots/${props.bot.id}/webhook/test`, {})
+    toast.success('Webhook test succeeded')
+    return data
+  } catch (err) {
+    toast.error(err.message)
+    throw err
+  }
+}
 </script>
 
 <template>
@@ -420,6 +583,11 @@ onUnmounted(() => {
             @click="changeFilter('archived')"
           >
             Archived
+          </button>
+        </div>
+        <div class="conv-actions">
+          <button type="button" class="btn btn-ghost btn-icon btn-sm" title="Search messages" @click="openSearchModal">
+            <Icon name="search" :size="14" />
           </button>
         </div>
       </div>
@@ -543,7 +711,34 @@ onUnmounted(() => {
             >
               <Icon :name="isArchived ? 'refresh' : 'archive'" :size="14" />
             </button>
+            <button
+              class="btn btn-ghost btn-icon btn-sm"
+              type="button"
+              :title="'Tags'"
+              @click="tagModalOpen = true"
+            >
+              <Icon name="tag" :size="14" />
+            </button>
+            <button
+              class="btn btn-ghost btn-icon btn-sm"
+              type="button"
+              :title="'Quick replies'"
+              @click="cannedModalOpen = true"
+            >
+              <Icon name="message" :size="14" />
+            </button>
           </div>
+        </div>
+        <!-- Tags for conversation -->
+        <div v-if="conversation?.tags?.length" class="chat-tags flex gap-4 wrap mt-8">
+          <span
+            v-for="tag in conversation.tags"
+            :key="tag.id"
+            class="badge"
+            :style="{ background: tag.color + '20', color: tag.color, borderColor: tag.color }"
+          >
+            {{ tag.name }}
+          </span>
         </div>
 
         <div v-if="needsReply && !pendingJob" class="chat-notice">
@@ -672,5 +867,235 @@ onUnmounted(() => {
         />
       </div>
     </section>
+
+    <!-- Search messages modal -->
+    <Teleport to="body">
+      <div v-if="searchModalOpen" class="modal-backdrop" @click.self="searchModalOpen = false">
+        <div class="modal" style="min-width: 560px; max-width: 680px">
+          <div class="modal-header">
+            <h3>Search messages</h3>
+            <button type="button" class="btn btn-ghost btn-icon btn-sm" @click="searchModalOpen = false">
+              <Icon name="x" :size="16" />
+            </button>
+          </div>
+          <div class="modal-body">
+            <div class="flex gap-8 mb-16">
+              <input
+                v-model="searchQuery"
+                class="input"
+                placeholder="Search message text…"
+                @keydown.enter="searchMessages"
+              />
+              <button class="btn btn-primary" type="button" :disabled="!searchQuery.trim() || searchLoading" @click="searchMessages">
+                <span v-if="searchLoading" class="spinner"></span>
+                <Icon v-else name="search" :size="15" />
+                Search
+              </button>
+            </div>
+            <div v-if="searchError" class="empty" style="padding: 20px">
+              <p>{{ searchError }}</p>
+            </div>
+            <div v-else-if="searchResults.length" class="search-results">
+              <div class="tiny muted mb-8">{{ searchTotal }} message{{ searchTotal === 1 ? '' : 's' }} found</div>
+              <div
+                v-for="result in searchResults"
+                :key="result.id"
+                class="search-result-item"
+              >
+                <div class="flex gap-8 mb-4">
+                  <span class="badge" :class="result.direction === 'inbound' ? 'badge--blue' : 'badge--green'">
+                    {{ result.direction }}
+                  </span>
+                  <span class="badge badge--gray">{{ result.sender }}</span>
+                  <span class="tiny muted">{{ new Date(result.created_at).toLocaleString() }}</span>
+                  <button
+                    v-if="result.conversation"
+                    class="btn btn-ghost btn-sm"
+                    type="button"
+                    style="margin-left: auto"
+                    @click="searchModalOpen = false; selectConversation(result.conversation.id)"
+                  >
+                    Go to chat <Icon name="arrow-right" :size="12" />
+                  </button>
+                </div>
+                <div v-if="result.conversation?.subscriber" class="tiny strong mb-4">
+                  {{ result.conversation.subscriber.name }}
+                  <span v-if="result.conversation.subscriber.username" class="muted">@{{ result.conversation.subscriber.username }}</span>
+                </div>
+                <div class="search-snippet">{{ result.text }}</div>
+              </div>
+            </div>
+            <div v-else-if="searchQuery && !searchLoading" class="empty" style="padding: 20px">
+              <div class="empty-icon"><Icon name="search" :size="22" /></div>
+              <h4>No messages found</h4>
+              <p>Try different keywords.</p>
+            </div>
+            <div v-else class="empty" style="padding: 20px">
+              <p>Enter a keyword to search all messages for this bot.</p>
+            </div>
+            <div v-if="searchPages > 1" class="flex center gap-8 mt-16">
+              <button class="btn btn-ghost btn-sm" type="button" :disabled="searchPage <= 1" @click="searchPageChange(-1)">
+                <Icon name="chevron-left" :size="13" /> Prev
+              </button>
+              <span class="tiny muted">{{ searchPage }} / {{ searchPages }}</span>
+              <button class="btn btn-ghost btn-sm" type="button" :disabled="searchPage >= searchPages" @click="searchPageChange(1)">
+                Next <Icon name="chevron-right" :size="13" />
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+
+    <!-- Tags modal -->
+    <Teleport to="body">
+      <div v-if="tagModalOpen" class="modal-backdrop" @click.self="tagModalOpen = false">
+        <div class="modal">
+          <div class="modal-header">
+            <h3>Tags</h3>
+            <button type="button" class="btn btn-ghost btn-icon btn-sm" @click="tagModalOpen = false">
+              <Icon name="x" :size="16" />
+            </button>
+          </div>
+          <div class="modal-body">
+            <!-- Create tag -->
+            <div class="flex gap-8 mb-16">
+              <input
+                v-model="newTagName"
+                class="input"
+                placeholder="Tag name (e.g. VIP, Bug, Billing)"
+                @keydown.enter="createTag"
+              />
+              <input
+                v-model="newTagColor"
+                type="color"
+                title="Tag color"
+                style="width: 40px; height: 38px; border: 1px solid var(--border); border-radius: 6px; cursor: pointer"
+              />
+              <button class="btn btn-primary" type="button" :disabled="!newTagName.trim()" @click="createTag">
+                <Icon name="plus" :size="14" /> Add
+              </button>
+            </div>
+            <!-- Apply to current conversation -->
+            <div v-if="conversation" class="mb-16">
+              <div class="label mb-8">Apply to this conversation</div>
+              <div class="flex gap-6 wrap">
+                <button
+                  v-for="tag in botTags"
+                  :key="tag.id"
+                  class="btn btn-sm"
+                  :style="{
+                    background: tag.color + '20',
+                    color: tag.color,
+                    borderColor: tag.color,
+                    border: '1px solid'
+                  }"
+                  type="button"
+                  @click="toggleTag(conversation.id, tag.id, conversation.tags?.some(t => t.id === tag.id))"
+                >
+                  <Icon :name="conversation.tags?.some(t => t.id === tag.id) ? 'check' : 'plus'" :size="12" />
+                  {{ tag.name }}
+                </button>
+                <span v-if="!botTags.length" class="tiny muted">Create a tag above to label this conversation.</span>
+              </div>
+            </div>
+            <div v-else class="mb-16">
+              <div class="tiny muted">Select a conversation on the left to apply tags.</div>
+            </div>
+            <hr style="border: none; border-top: 1px solid var(--border); margin: 16px 0" />
+            <!-- Existing tags list -->
+            <div class="label mb-8">All tags for this bot</div>
+            <div v-if="botTags.length" class="flex gap-6 wrap">
+              <span
+                v-for="tag in botTags"
+                :key="tag.id"
+                class="badge"
+                :style="{ background: tag.color + '20', color: tag.color }"
+              >
+                {{ tag.name }}
+                <button type="button" style="background: none; border: none; cursor: pointer; padding: 0 0 0 4px; color: inherit" @click="deleteTag(tag.id)">
+                  <Icon name="x" :size="11" />
+                </button>
+              </span>
+            </div>
+            <div v-else class="tiny muted">No tags created yet.</div>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+
+    <!-- Canned responses modal -->
+    <Teleport to="body">
+      <div v-if="cannedModalOpen" class="modal-backdrop" @click.self="cannedModalOpen = false">
+        <div class="modal" style="min-width: 560px">
+          <div class="modal-header">
+            <h3>Quick replies</h3>
+            <button type="button" class="btn btn-ghost btn-icon btn-sm" @click="cannedModalOpen = false">
+              <Icon name="x" :size="16" />
+            </button>
+          </div>
+          <div class="modal-body">
+            <!-- Create -->
+            <div class="field">
+              <label class="label">New quick reply</label>
+              <input
+                v-model="newCannedTitle"
+                class="input"
+                placeholder="Title (e.g. Greeting, Apology)"
+                style="margin-bottom: 8px"
+              />
+              <textarea
+                v-model="newCannedText"
+                class="textarea"
+                rows="3"
+                placeholder="Response text…"
+              ></textarea>
+              <button
+                class="btn btn-primary btn-sm mt-8"
+                type="button"
+                :disabled="!newCannedTitle.trim()"
+                @click="createCanned"
+              >
+                <Icon name="plus" :size="14" /> Save quick reply
+              </button>
+            </div>
+            <hr style="border: none; border-top: 1px solid var(--border); margin: 16px 0" />
+            <div class="label mb-8">Available quick replies</div>
+            <div v-if="cannedResponses.length">
+              <div
+                v-for="item in cannedResponses"
+                :key="item.id"
+                class="canned-item"
+              >
+                <div class="flex between gap-8">
+                  <div class="strong">{{ item.title }}</div>
+                  <div class="flex gap-4">
+                    <button
+                      class="btn btn-secondary btn-sm"
+                      type="button"
+                      :disabled="!conversation"
+                      title="Use this reply in the current conversation"
+                      @click="text = item.text; cannedModalOpen = false"
+                    >
+                      <Icon name="send" :size="12" /> Use
+                    </button>
+                    <button
+                      class="btn btn-ghost btn-icon btn-sm"
+                      type="button"
+                      title="Delete"
+                      @click="deleteCanned(item.id)"
+                    >
+                      <Icon name="trash" :size="13" />
+                    </button>
+                  </div>
+                </div>
+                <div class="tiny muted truncate mt-4">{{ item.text || '(empty)' }}</div>
+              </div>
+            </div>
+            <div v-else class="tiny muted">No quick replies yet. Create one above.</div>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
