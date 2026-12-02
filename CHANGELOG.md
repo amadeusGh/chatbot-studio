@@ -6,6 +6,17 @@ the project adheres to [Semantic Versioning](https://semver.org/).
 
 ## Unreleased
 
+### Added
+
+- Broadcast campaigns: send a message to all subscribers, recently active users
+  or a conversation tag, with an audience preview, optional scheduling and live
+  per-recipient delivery progress. Delivery reuses the durable outbox and is
+  rate limited to stay within Telegram limits.
+- Full-text message search backed by SQLite FTS5, with a jump-to-chat result list.
+- Per-bot conversation tags with colors, assignment and filtering.
+- Canned responses managed in bot settings and insertable from the chat composer.
+- Webhook URL tester that posts a fake update to the registered endpoint.
+
 ### Planned
 
 - Docker image and `docker-compose.yml` for one-command deployment.

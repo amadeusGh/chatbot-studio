@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for taking the time to improve TeleBot Studio. This is a small,
+Thanks for taking the time to improve ChatBot Studio. This is a small,
 self-hosted project, so the process is deliberately lightweight.
 
 ## Development setup

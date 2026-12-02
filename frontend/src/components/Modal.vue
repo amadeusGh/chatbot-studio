@@ -7,7 +7,8 @@ const props = defineProps({
   title: { type: String, default: '' },
   subtitle: { type: String, default: '' },
   size: { type: String, default: '' },
-  closable: { type: Boolean, default: true }
+  closable: { type: Boolean, default: true },
+  top: { type: Boolean, default: false }
 })
 const emit = defineEmits(['update:modelValue'])
 
@@ -44,7 +45,7 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body">
     <Transition name="fade">
-      <div v-if="modelValue" class="modal-backdrop" @click.self="closable && close()">
+      <div v-if="modelValue" class="modal-backdrop" :class="{ 'modal-backdrop--top': top }" @click.self="closable && close()">
         <div
           class="modal"
           :class="{

@@ -62,6 +62,7 @@ markup, no vendor lock-in.
 | **AI is optional at runtime** | If the provider is down, the message is still stored, the conversation is flagged **Needs reply**, and an admin can answer manually or retry the AI later. |
 | **Human takeover** | Send a reply as the bot at any point. Pending AI jobs are cancelled and duplicate replies are prevented. |
 | **Per-bot knowledge** | Upload `.txt` / `.md` files or write notes in the browser. Content is injected into the system prompt with a configurable character budget. |
+| **Outbound broadcasts** | Send one message to all subscribers, recently active users or a tagged segment. Preview the reach, schedule it, and watch delivery progress per recipient. |
 | **Full audit trail** | Every admin, bot, worker and system action is logged with severity, actor and structured details. |
 | **No dependency overload** | Vue 3 + Vite on the front end, FastAPI + SQLAlchemy on the back end, raw Telegram Bot API over `httpx`, SQLite in WAL mode. |
 
@@ -70,6 +71,10 @@ markup, no vendor lock-in.
 | Conversations & manual takeover | Bot settings |
 | :---: | :---: |
 | ![Chats](docs/screenshots/chats.png) | ![Bot settings](docs/screenshots/bot-settings.png) |
+
+| Broadcasts & audience preview | Delivery progress |
+| :---: | :---: |
+| ![Broadcasts](docs/screenshots/broadcasts.png) | ![Broadcast detail](docs/screenshots/broadcast-detail.png) |
 
 | Audit trail | Mobile layout |
 | :---: | :---: |
@@ -92,6 +97,19 @@ markup, no vendor lock-in.
 - Manual replies sent as the bot, plus retry AI, resolve and archive actions.
 - Message statuses (`received`, `queued`, `sending`, `sent`, `failed`, `cancelled`) with errors.
 - Deterministic `/start`, `/help` and `/reset` commands.
+- **Full-text message search** across a bot's history, with a jump-to-chat shortcut.
+- Manual **conversation tags** with colors, plus **canned responses** for quick replies.
+
+### Broadcasts
+
+- Create an outbound campaign for one bot and one audience segment.
+- Segments: **all subscribers**, **recently active** (last N days) or **by conversation tag**.
+- Audience preview shows the exact reachable count and a sample of recipients.
+- Send immediately or **schedule** for a future time; scheduled campaigns can be sent now.
+- Delivery runs through the durable outbox at a configurable rate (25 messages/sec by default).
+- Live progress, per-recipient status (`pending`, `queued`, `sent`, `failed`, `blocked`, `cancelled`)
+  and one-click cancellation of everything not yet delivered.
+- Failed broadcasts never re-open a conversation as "needs reply".
 
 ### AI and knowledge
 
@@ -151,7 +169,9 @@ does the long-running work:
 2. Recovers jobs and outbound messages left in flight by a previous process.
 3. Runs one polling task per running bot, or registers its webhook.
 4. Claims AI jobs with bounded concurrency and writes results into the outbox.
-5. Delivers outbound messages with retries and exponential backoff.
+5. Delivers outbound messages with retries, exponential backoff and rate limiting.
+6. Advances broadcast campaigns from a snapshot audience into the same outbox, so
+   retries, crash recovery and delivery statistics work identically to normal replies.
 
 Because all state is persisted, restarting either process is safe. An admin reply
 cancels the pending AI job; guards prevent a late AI response from being delivered
@@ -241,6 +261,8 @@ cp .env.example .env
 | `AI_CONCURRENCY` | `2` | Parallel AI jobs per worker. |
 | `AI_MAX_ATTEMPTS` | `3` | Attempts before an AI job is marked failed. |
 | `OUTBOX_MAX_ATTEMPTS` | `5` | Delivery attempts before a message is failed. |
+| `OUTBOX_RATE_LIMIT` | `25` | Maximum outbound Telegram calls per second per worker. |
+| `CAMPAIGN_BATCH` | `100` | Broadcast messages kept in flight per campaign. |
 | `HISTORY_DEFAULT` | `12` | Messages of history sent to the model by default. |
 | `CONTEXT_MAX_CHARS_DEFAULT` | `24000` | Default context budget for new bots. |
 | `TELEGRAM_API_BASE` | `https://api.telegram.org` | Override for a local Bot API server or tests. |
@@ -258,14 +280,14 @@ backend/
     models.py         SQLAlchemy models and indexes
     serializers.py    API response shapes
     security.py       PBKDF2, HMAC tokens, Fernet
-    routers/          auth, bots, context, conversations, logs, settings, stats, webhooks
+    routers/          auth, bots, campaigns, context, conversations, logs, settings, stats, webhooks
     services/         telegram, ai, handling, stats, system, logs
-  tests/              smoke tests (pytest)
+  tests/              smoke and campaign tests (pytest)
   scripts/            seed_demo.py
-  worker.py           lease, polling, webhooks, AI queue, outbox
+  worker.py           lease, polling, webhooks, AI queue, outbox, campaigns
 frontend/
   src/
-    views/            login, dashboard, bots, bot detail, activity, settings
+    views/            login, dashboard, bots, bot detail, broadcasts, activity, settings
     components/       design system + bot tabs
     stores/           Pinia stores (auth, toast, confirm, system)
     lib/              API client and formatters
@@ -285,7 +307,10 @@ require `Authorization: Bearer <token>` except login and the Telegram webhook.
 - `POST /api/bots/{id}/start|stop|restart`, `POST /api/bots/{id}/test-telegram|test-ai`
 - `GET|POST /api/bots/{id}/context`, `POST /api/bots/{id}/context/upload`
 - `GET /api/bots/{id}/conversations`, `GET /api/conversations/{id}`
+- `GET /api/bots/{id}/messages/search`, `GET|POST /api/bots/{id}/tags`, `GET|POST /api/bots/{id}/canned`
 - `POST /api/conversations/{id}/messages|retry-ai|resolve`
+- `GET /api/campaigns`, `POST /api/bots/{id}/campaigns/preview`, `POST /api/bots/{id}/campaigns`
+- `GET|DELETE /api/campaigns/{id}`, `POST /api/campaigns/{id}/send-now|cancel`, `GET /api/campaigns/{id}/recipients`
 - `GET /api/logs`, `GET /api/stats/overview`, `GET /api/stats/activity`
 - `POST /api/webhooks/telegram/{bot_id}/{secret}`
 
@@ -300,7 +325,8 @@ cd frontend && npm run build
 ```
 
 CI runs both jobs on every push and pull request. The smoke tests cover auth,
-dashboard endpoints, bot creation/update/deletion and context files.
+dashboard endpoints, bot creation/update/deletion, context files and broadcast
+campaigns (audience, scheduling, cancellation and progress).
 
 ## Roadmap
 
@@ -312,6 +338,8 @@ dashboard endpoints, bot creation/update/deletion and context files.
 - [x] Manual takeover, AI retry, resolve and archive flows
 - [x] Polling and webhook modes with automatic webhook registration
 - [x] OpenAI-compatible and Anthropic providers
+- [x] Message search, conversation tags and canned responses
+- [x] Broadcast campaigns with segments, scheduling and live delivery progress
 - [x] Automated smoke tests and GitHub Actions CI
 
 **Next**

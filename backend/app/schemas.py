@@ -1,6 +1,7 @@
 """Pydantic request models for the admin API."""
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
@@ -96,4 +97,16 @@ class TestTelegramIn(BaseModel):
 class MaintenanceIn(BaseModel):
     action: Literal["cleanup_updates", "cleanup_logs", "requeue_failed_jobs"]
     older_than_days: int = Field(default=30, ge=1, le=3650)
+
+
+class CampaignPreviewIn(BaseModel):
+    segment_type: Literal["all", "active", "tag"] = "all"
+    segment_days: int = Field(default=30, ge=1, le=3650)
+    segment_tag_id: int | None = None
+
+
+class CampaignIn(CampaignPreviewIn):
+    name: str = Field(min_length=1, max_length=160)
+    message_text: str = Field(min_length=1, max_length=20000)
+    scheduled_at: datetime | None = None
 

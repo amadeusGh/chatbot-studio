@@ -24,7 +24,7 @@ a reasonable window to ship a fix before disclosing the issue publicly.
 
 ## Deployment notes
 
-TeleBot Studio is a single-admin, self-hosted application. Before exposing it to
+ChatBot Studio is a single-admin, self-hosted application. Before exposing it to
 the internet:
 
 - serve it over HTTPS behind a reverse proxy;

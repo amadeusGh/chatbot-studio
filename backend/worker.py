@@ -16,10 +16,12 @@ import signal
 import socket
 import string
 import sys
+import time
+from collections import deque
 from datetime import timedelta
 from typing import Any
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 from app.config import AI_CONCURRENCY, OUTBOX_MAX_ATTEMPTS
@@ -28,6 +30,8 @@ from app.models import (
     AIJob,
     Bot,
     BotRuntime,
+    Campaign,
+    CampaignRecipient,
     Conversation,
     Message,
     OutboxMessage,
@@ -58,6 +62,11 @@ WORKER_ID = os.getenv(
 )
 LEASE_SECONDS = 45
 HEARTBEAT_SECONDS = 10
+
+# Broadcast delivery: keep this many messages in flight per campaign and cap
+# outbound API calls so we stay under Telegram's ~30 messages/second limit.
+CAMPAIGN_BATCH = int(os.getenv("CAMPAIGN_BATCH", "100"))
+OUTBOX_RATE_LIMIT = int(os.getenv("OUTBOX_RATE_LIMIT", "25"))
 
 
 def _token(bot: Bot) -> str:
@@ -111,6 +120,7 @@ class Worker:
         self.jobs_processed = 0
         self.messages_sent = 0
         self._ai_tasks: set[asyncio.Task] = set()
+        self._send_times: deque[float] = deque()
 
     # ------------------------------------------------------------------ lifecycle
 
@@ -145,7 +155,8 @@ class Worker:
         supervisor = asyncio.create_task(self._supervisor_loop())
         ai_loop = asyncio.create_task(self._ai_queue_loop())
         outbox_loop = asyncio.create_task(self._outbox_loop())
-        self.background = [heartbeat, supervisor, ai_loop, outbox_loop]
+        campaigns_loop = asyncio.create_task(self._campaign_loop())
+        self.background = [heartbeat, supervisor, ai_loop, outbox_loop, campaigns_loop]
         try:
             await self.stop_event.wait()
         finally:
@@ -872,7 +883,200 @@ class Worker:
         except Exception:  # noqa: BLE001
             logger.exception("Could not persist AI job failure for job %s", job_id)
 
+    # ------------------------------------------------------------------ campaigns
+
+    async def _campaign_loop(self) -> None:
+        while not self.stop_event.is_set():
+            try:
+                self._campaign_tick()
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001
+                logger.exception("Campaign loop error")
+            await self._sleep(1.0)
+
+    def _campaign_tick(self) -> None:
+        now = utcnow()
+        with session_scope() as db:
+            due = list(
+                db.scalars(
+                    select(Campaign).where(
+                        Campaign.status == "scheduled",
+                        Campaign.scheduled_at.is_not(None),
+                        Campaign.scheduled_at <= now,
+                    )
+                )
+            )
+            for campaign in due:
+                campaign.status = "running"
+                campaign.started_at = now
+                log_event(
+                    db,
+                    "campaign.started",
+                    bot_id=campaign.bot_id,
+                    actor_type="system",
+                    message=f"Started scheduled broadcast '{campaign.name}'",
+                    details={"campaign_id": campaign.id},
+                )
+
+            running = list(db.scalars(select(Campaign).where(Campaign.status == "running")))
+            for campaign in running:
+                self._advance_campaign(db, campaign, now)
+
+    def _advance_campaign(self, db, campaign: Campaign, now) -> None:
+        """Reconcile finished sends, feed the outbox and update progress."""
+        rows = db.execute(
+            select(CampaignRecipient, Message)
+            .join(Message, Message.id == CampaignRecipient.message_id)
+            .where(
+                CampaignRecipient.campaign_id == campaign.id,
+                CampaignRecipient.status.in_(("queued", "sending")),
+                Message.status.in_(("sent", "failed", "cancelled")),
+            )
+        ).all()
+        for recipient, message in rows:
+            if message.status == "sent":
+                recipient.status = "sent"
+                recipient.sent_at = message.sent_at or now
+            elif message.status == "failed":
+                subscriber = db.get(Subscriber, recipient.subscriber_id)
+                recipient.status = (
+                    "blocked" if subscriber is not None and subscriber.is_blocked else "failed"
+                )
+                recipient.error = (message.error or "")[:2000]
+            else:
+                recipient.status = "cancelled"
+
+        in_flight = (
+            db.scalar(
+                select(func.count())
+                .select_from(CampaignRecipient)
+                .where(
+                    CampaignRecipient.campaign_id == campaign.id,
+                    CampaignRecipient.status.in_(("queued", "sending")),
+                )
+            )
+            or 0
+        )
+        slots = max(0, CAMPAIGN_BATCH - in_flight)
+        if slots:
+            pending = list(
+                db.scalars(
+                    select(CampaignRecipient)
+                    .where(
+                        CampaignRecipient.campaign_id == campaign.id,
+                        CampaignRecipient.status == "pending",
+                    )
+                    .order_by(CampaignRecipient.id.asc())
+                    .limit(slots)
+                )
+            )
+            if pending:
+                bot = db.get(Bot, campaign.bot_id)
+                if bot is None:
+                    campaign.status = "failed"
+                    campaign.completed_at = now
+                    log_event(
+                        db,
+                        "campaign.failed",
+                        level="error",
+                        bot_id=campaign.bot_id,
+                        actor_type="system",
+                        message=f"Broadcast '{campaign.name}' failed: bot no longer exists",
+                        details={"campaign_id": campaign.id},
+                    )
+                    return
+                for recipient in pending:
+                    subscriber = db.get(Subscriber, recipient.subscriber_id)
+                    if subscriber is None or subscriber.is_blocked:
+                        recipient.status = "skipped"
+                        continue
+                    conversation = (
+                        db.get(Conversation, recipient.conversation_id)
+                        if recipient.conversation_id
+                        else None
+                    )
+                    if conversation is None:
+                        conversation = db.scalar(
+                            select(Conversation).where(
+                                Conversation.bot_id == campaign.bot_id,
+                                Conversation.subscriber_id == subscriber.id,
+                            )
+                        )
+                    if conversation is None:
+                        conversation = Conversation(
+                            bot_id=campaign.bot_id, subscriber_id=subscriber.id
+                        )
+                        db.add(conversation)
+                        db.flush()
+                    message = create_outbound_message(
+                        db,
+                        bot,
+                        conversation,
+                        subscriber,
+                        campaign.message_text,
+                        sender="admin",
+                        mark_replied=False,
+                        meta={
+                            "campaign_id": campaign.id,
+                            "campaign_name": campaign.name,
+                            "broadcast": True,
+                        },
+                    )
+                    recipient.conversation_id = conversation.id
+                    recipient.message_id = message.id
+                    recipient.status = "queued"
+
+        # SessionLocal has autoflush disabled, so make progress visible to the
+        # aggregate queries below (and to the next tick) explicitly.
+        db.flush()
+        counts = {
+            status: amount
+            for status, amount in db.execute(
+                select(CampaignRecipient.status, func.count())
+                .where(CampaignRecipient.campaign_id == campaign.id)
+                .group_by(CampaignRecipient.status)
+            ).all()
+        }
+        campaign.sent_count = counts.get("sent", 0)
+        campaign.failed_count = counts.get("failed", 0) + counts.get("blocked", 0)
+        campaign.cancelled_count = counts.get("cancelled", 0) + counts.get("skipped", 0)
+
+        active = (
+            counts.get("pending", 0) + counts.get("queued", 0) + counts.get("sending", 0)
+        )
+        if active == 0:
+            campaign.status = "completed"
+            campaign.completed_at = now
+            log_event(
+                db,
+                "campaign.completed",
+                bot_id=campaign.bot_id,
+                actor_type="system",
+                message=(
+                    f"Broadcast '{campaign.name}' finished: "
+                    f"{campaign.sent_count} sent, {campaign.failed_count} failed, "
+                    f"{campaign.cancelled_count} skipped"
+                ),
+                details={
+                    "campaign_id": campaign.id,
+                    "sent": campaign.sent_count,
+                    "failed": campaign.failed_count,
+                    "cancelled": campaign.cancelled_count,
+                },
+            )
+
     # ------------------------------------------------------------------ outbox
+
+    async def _wait_for_send_slot(self) -> None:
+        while not self.stop_event.is_set():
+            now = time.monotonic()
+            while self._send_times and now - self._send_times[0] >= 1.0:
+                self._send_times.popleft()
+            if len(self._send_times) < OUTBOX_RATE_LIMIT:
+                self._send_times.append(now)
+                return
+            await self._sleep(0.05)
 
     def _claim_outbox(self) -> int | None:
         now = utcnow()
@@ -900,6 +1104,7 @@ class Worker:
                 if outbox_id is None:
                     await self._sleep(0.7)
                     continue
+                await self._wait_for_send_slot()
                 await self._deliver(outbox_id)
             except asyncio.CancelledError:
                 raise

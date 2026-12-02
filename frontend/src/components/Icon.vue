@@ -74,6 +74,10 @@ const ICONS = {
   shield:
     '<path d="M12 3 4 6v6c0 5 3.4 8 8 9 4.6-1 8-4 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/>',
   zap: '<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/>',
+  megaphone:
+    '<path d="m3 11 18-5v12L3 14v-3Z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/>',
+  calendar:
+    '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
   tag: '<path d="M12 2H5a3 3 0 0 0-3 3v0a3 3 0 0 0 3 3h7l8 8v0a3 3 0 0 0 3 3v0a3 3 0 0 0-3-3l-8-8Z"/><path d="M7 7h2"/>',
   x: '<path d="M18 6 6 18M6 6l12 12"/>',
   send: '<path d="m22 2-7 20-4-9-9-4 20-7ZM15 7l-7 7"/>',

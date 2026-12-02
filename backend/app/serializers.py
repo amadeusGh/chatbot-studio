@@ -8,6 +8,8 @@ from .models import (
     AIJob,
     Bot,
     BotRuntime,
+    Campaign,
+    CampaignRecipient,
     CannedResponse,
     ContextFile,
     Conversation,
@@ -226,3 +228,62 @@ def serialize_tag(tag: ConversationTag) -> dict[str, Any]:
 
 def serialize_canned(canned: CannedResponse) -> dict[str, Any]:
     return {"id": canned.id, "title": canned.title, "text": canned.text}
+
+
+def serialize_campaign(
+    campaign: Campaign,
+    *,
+    bot_name: str | None = None,
+    tag_name: str | None = None,
+) -> dict[str, Any]:
+    total = campaign.total_recipients or 0
+    processed = (
+        (campaign.sent_count or 0)
+        + (campaign.failed_count or 0)
+        + (campaign.cancelled_count or 0)
+    )
+    data: dict[str, Any] = {
+        "id": campaign.id,
+        "bot_id": campaign.bot_id,
+        "name": campaign.name,
+        "message_text": campaign.message_text,
+        "segment_type": campaign.segment_type,
+        "segment_days": campaign.segment_days,
+        "segment_tag_id": campaign.segment_tag_id,
+        "segment_tag_name": tag_name,
+        "status": campaign.status,
+        "total_recipients": total,
+        "sent_count": campaign.sent_count or 0,
+        "failed_count": campaign.failed_count or 0,
+        "cancelled_count": campaign.cancelled_count or 0,
+        "pending_count": max(0, total - processed),
+        "progress": round((processed / total) * 100) if total else 0,
+        "scheduled_at": iso(campaign.scheduled_at),
+        "started_at": iso(campaign.started_at),
+        "completed_at": iso(campaign.completed_at),
+        "created_by": campaign.created_by,
+        "created_at": iso(campaign.created_at),
+        "updated_at": iso(campaign.updated_at),
+    }
+    if bot_name is not None:
+        data["bot_name"] = bot_name
+    return data
+
+
+def serialize_campaign_recipient(
+    recipient: CampaignRecipient, subscriber: Subscriber | None = None
+) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "id": recipient.id,
+        "campaign_id": recipient.campaign_id,
+        "subscriber_id": recipient.subscriber_id,
+        "conversation_id": recipient.conversation_id,
+        "telegram_id": recipient.telegram_id,
+        "status": recipient.status,
+        "error": recipient.error,
+        "created_at": iso(recipient.created_at),
+        "sent_at": iso(recipient.sent_at),
+    }
+    if subscriber is not None:
+        data["subscriber"] = serialize_subscriber(subscriber)
+    return data

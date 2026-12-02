@@ -10,6 +10,7 @@ const confirm = useConfirmStore()
     :model-value="confirm.state.open"
     :title="confirm.state.title"
     size="sm"
+    top
     @update:model-value="confirm.answer(false)"
   >
     <p class="text-2 pre-wrap">{{ confirm.state.message }}</p>

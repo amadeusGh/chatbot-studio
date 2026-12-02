@@ -1,8 +1,8 @@
 {
-  "name": "telebot-studio-admin",
+  "name": "chatbot-studio-admin",
   "version": "1.0.0",
   "private": true,
-  "description": "Admin SPA for TeleBot Studio — build and operate AI Telegram bots.",
+  "description": "Admin SPA for ChatBot Studio — build and operate AI Telegram bots.",
   "license": "MIT",
   "type": "module",
   "scripts": {

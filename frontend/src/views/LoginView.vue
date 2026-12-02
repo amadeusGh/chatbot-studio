@@ -46,7 +46,7 @@ async function submit() {
           </svg>
         </span>
         <div>
-          <div class="brand-name">TeleBot Studio</div>
+          <div class="brand-name">ChatBot Studio</div>
           <div class="brand-sub">Control room</div>
         </div>
       </div>

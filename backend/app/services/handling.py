@@ -164,6 +164,7 @@ def create_outbound_message(
     meta: dict[str, Any] | None = None,
     reply_to: int | None = None,
     in_reply_to: int | None = None,
+    mark_replied: bool = True,
 ) -> Message:
     now = utcnow()
     payload_meta = dict(meta or {})
@@ -198,7 +199,7 @@ def create_outbound_message(
     )
 
     conversation.last_message_at = now
-    if in_reply_to is None or in_reply_to >= (conversation.last_inbound_message_id or 0):
+    if mark_replied and (in_reply_to is None or in_reply_to >= (conversation.last_inbound_message_id or 0)):
         conversation.needs_reply = False
     bot.last_activity_at = now
     return message
@@ -457,9 +458,11 @@ def mark_outbound_sent(
     conversation = db.get(Conversation, outbox.conversation_id)
     if conversation is not None:
         conversation.last_outbound_at = now
-        in_reply_to = (message.meta or {}).get("in_reply_to") if message is not None else None
-        if in_reply_to is None or in_reply_to >= (conversation.last_inbound_message_id or 0):
-            conversation.needs_reply = False
+        meta = (message.meta or {}) if message is not None else {}
+        if not meta.get("broadcast"):
+            in_reply_to = meta.get("in_reply_to")
+            if in_reply_to is None or in_reply_to >= (conversation.last_inbound_message_id or 0):
+                conversation.needs_reply = False
 
     bot = db.get(Bot, outbox.bot_id)
     if bot is not None:
@@ -495,7 +498,9 @@ def mark_outbound_failed(
             message.status = "failed"
             message.error = error[:2000]
         if conversation is not None:
-            conversation.needs_reply = True
+            meta = (message.meta or {}) if message is not None else {}
+            if not meta.get("broadcast"):
+                conversation.needs_reply = True
         log_event(
             db,
             "message.send_failed",

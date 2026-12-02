@@ -12,7 +12,17 @@ from fastapi.staticfiles import StaticFiles
 
 from .config import BASE_DIR, CORS_ORIGINS
 from .database import init_db, utcnow
-from .routers import auth, bots, context, conversations, logs, settings, stats, webhooks
+from .routers import (
+    auth,
+    bots,
+    campaigns,
+    context,
+    conversations,
+    logs,
+    settings,
+    stats,
+    webhooks,
+)
 from .serializers import iso
 from .services.logs import setup_logging
 
@@ -31,7 +41,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="TeleBot Studio API",
+    title="ChatBot Studio API",
     version="1.0.0",
     docs_url="/api/docs",
     redoc_url="/api/redoc",
@@ -50,6 +60,7 @@ app.add_middleware(
 for router in (
     auth.router,
     bots.router,
+    campaigns.router,
     context.router,
     conversations.router,
     logs.router,

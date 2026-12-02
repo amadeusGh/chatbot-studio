@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-_TEST_DATA = Path(tempfile.mkdtemp(prefix="telebot-studio-tests-"))
+_TEST_DATA = Path(tempfile.mkdtemp(prefix="chatbot-studio-tests-"))
 os.environ["DATA_DIR"] = str(_TEST_DATA)
 os.environ["DB_PATH"] = str(_TEST_DATA / "app.db")
 os.environ["APP_SECRET"] = "test-secret-not-for-production"

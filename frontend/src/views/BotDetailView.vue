@@ -219,6 +219,10 @@ onUnmounted(() => {
           </div>
         </div>
         <div class="bot-head-actions">
+          <RouterLink :to="`/broadcasts?bot=${bot.id}`" class="btn btn-secondary">
+            <Icon name="megaphone" :size="15" />
+            Broadcast
+          </RouterLink>
           <button
             class="btn btn-secondary"
             type="button"

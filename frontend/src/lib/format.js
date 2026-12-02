@@ -137,6 +137,16 @@ export function statusMeta(status) {
       return { label: 'Received', tone: 'gray' }
     case 'cancelled':
       return { label: 'Cancelled', tone: 'gray' }
+    case 'scheduled':
+      return { label: 'Scheduled', tone: 'blue' }
+    case 'completed':
+      return { label: 'Completed', tone: 'green' }
+    case 'pending':
+      return { label: 'Pending', tone: 'gray' }
+    case 'blocked':
+      return { label: 'Blocked', tone: 'red' }
+    case 'skipped':
+      return { label: 'Skipped', tone: 'gray' }
     case 'done':
       return { label: 'Done', tone: 'green' }
     case 'processing':

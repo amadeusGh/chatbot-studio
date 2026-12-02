@@ -32,6 +32,12 @@ const routes = [
         meta: { title: 'Bot' }
       },
       {
+        path: 'broadcasts',
+        name: 'broadcasts',
+        component: () => import('./views/BroadcastsView.vue'),
+        meta: { title: 'Broadcasts' }
+      },
+      {
         path: 'activity',
         name: 'activity',
         component: () => import('./views/ActivityView.vue'),

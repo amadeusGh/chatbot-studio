@@ -19,6 +19,7 @@ let pollTimer = null
 const nav = [
   { to: '/', label: 'Overview', icon: 'dashboard', exact: true },
   { to: '/bots', label: 'Bots', icon: 'bot' },
+  { to: '/broadcasts', label: 'Broadcasts', icon: 'megaphone' },
   { to: '/activity', label: 'Activity', icon: 'activity' },
   { to: '/settings', label: 'Settings', icon: 'settings' }
 ]
@@ -75,7 +76,7 @@ watch(
           </svg>
         </span>
         <span>
-          <span class="brand-name">TeleBot Studio</span>
+          <span class="brand-name">ChatBot Studio</span>
           <span class="brand-sub">Control room</span>
         </span>
       </RouterLink>
