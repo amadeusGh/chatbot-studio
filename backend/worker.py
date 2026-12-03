@@ -53,6 +53,12 @@ from app.services.handling import (
 )
 from app.services.logs import log_event, setup_logging
 from app.services.system import get_setting
+from app.services.usage import (
+    budget_state,
+    classify_ai_error,
+    estimate_cost,
+    load_pricing,
+)
 
 logger = setup_logging("worker", "worker.log")
 
@@ -738,6 +744,33 @@ class Worker:
                     )
                     return
 
+                budget = budget_state(db, bot)
+                if budget["exhausted"]:
+                    job.status = "cancelled"
+                    job.error = "Daily AI budget exhausted"
+                    job.completed_at = utcnow()
+                    job.error_type = "budget"
+                    job.locked_by = None
+                    job.locked_at = None
+                    conversation.needs_reply = True
+                    log_event(
+                        db,
+                        "ai.budget_exhausted",
+                        level="warning",
+                        bot_id=bot.id,
+                        message=(
+                            f"AI reply skipped for '{bot.name}': daily budget "
+                            f"${budget['budget_usd']:.2f} exhausted"
+                        ),
+                        details={
+                            "job_id": job.id,
+                            "conversation_id": conversation.id,
+                            "spent_today_usd": budget["spent_today_usd"],
+                            "budget_usd": budget["budget_usd"],
+                        },
+                    )
+                    return
+
                 files = get_context_files(db, bot.id)
                 context_text = build_context_text(bot, files)
                 system_prompt = build_system_prompt(bot, context_text)
@@ -766,11 +799,25 @@ class Worker:
                     user_text=snapshot["user_text"],
                 )
             except AIError as exc:
-                await self._handle_ai_failure(job_id, exc.message, retryable=exc.retryable)
+                await self._handle_ai_failure(
+                    job_id,
+                    exc.message,
+                    retryable=exc.retryable,
+                    provider=bot.ai_provider,
+                    model=bot.ai_model,
+                    error_type=classify_ai_error(exc),
+                )
                 return
             except Exception as exc:  # noqa: BLE001
                 logger.exception("Unexpected AI error for job %s", job_id)
-                await self._handle_ai_failure(job_id, f"Unexpected error: {exc}", retryable=True)
+                await self._handle_ai_failure(
+                    job_id,
+                    f"Unexpected error: {exc}",
+                    retryable=True,
+                    provider=bot.ai_provider,
+                    model=bot.ai_model,
+                    error_type=classify_ai_error(exc),
+                )
                 return
 
             with session_scope() as db:
@@ -818,6 +865,12 @@ class Worker:
                     )
                     return
 
+                cost_usd = estimate_cost(
+                    result.prompt_tokens,
+                    result.completion_tokens,
+                    load_pricing(db),
+                    result.model,
+                )
                 message = create_outbound_message(
                     db,
                     bot,
@@ -834,14 +887,21 @@ class Worker:
                         "latency_ms": result.latency_ms,
                         "prompt_tokens": result.prompt_tokens,
                         "completion_tokens": result.completion_tokens,
+                        "cost_usd": cost_usd,
                         "context_chars": snapshot["context_chars"],
                     },
                 )
                 job.status = "done"
                 job.error = ""
+                job.error_type = ""
                 job.completed_at = utcnow()
                 job.response_message_id = message.id
                 job.latency_ms = result.latency_ms
+                job.provider = result.provider
+                job.model = result.model
+                job.prompt_tokens = result.prompt_tokens
+                job.completion_tokens = result.completion_tokens
+                job.cost_usd = cost_usd
                 job.locked_by = None
                 job.locked_at = None
                 self.jobs_processed += 1
@@ -856,15 +916,33 @@ class Worker:
                         "message_id": message.id,
                         "latency_ms": result.latency_ms,
                         "model": result.model,
+                        "provider": result.provider,
+                        "prompt_tokens": result.prompt_tokens,
+                        "completion_tokens": result.completion_tokens,
+                        "cost_usd": cost_usd,
                     },
                 )
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
             logger.exception("Unhandled error in AI job %s", job_id)
-            await self._handle_ai_failure(job_id, f"Worker error: {exc}", retryable=True)
+            await self._handle_ai_failure(
+                job_id,
+                f"Worker error: {exc}",
+                retryable=True,
+                error_type="worker",
+            )
 
-    async def _handle_ai_failure(self, job_id: int, error: str, *, retryable: bool) -> None:
+    async def _handle_ai_failure(
+        self,
+        job_id: int,
+        error: str,
+        *,
+        retryable: bool,
+        provider: str | None = None,
+        model: str | None = None,
+        error_type: str = "other",
+    ) -> None:
         try:
             with session_scope() as db:
                 job = db.get(AIJob, job_id)
@@ -874,6 +952,11 @@ class Worker:
                     return
                 if job.status != "processing":
                     return
+                if provider:
+                    job.provider = provider
+                if model:
+                    job.model = model
+                job.error_type = error_type
                 should_retry = retryable and job.attempts < job.max_attempts
                 mark_job_failed(db, job, error, retry=should_retry)
                 if not should_retry:

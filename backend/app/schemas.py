@@ -26,6 +26,7 @@ class BotCreateIn(BaseModel):
     ai_base_url: str = "https://api.openai.com/v1"
     ai_model: str = "gpt-4o-mini"
     ai_api_key: str = ""
+    ai_daily_budget_usd: float = Field(default=0, ge=0, le=10000)
     system_prompt: str = "You are a helpful assistant."
     welcome_message: str = "Hi! I'm here to help. Ask me anything."
     help_message: str = (
@@ -51,6 +52,7 @@ class BotUpdateIn(BaseModel):
     clear_ai_api_key: bool = False
     ai_temperature: float | None = Field(default=None, ge=0, le=2)
     ai_max_tokens: int | None = Field(default=None, ge=1, le=32768)
+    ai_daily_budget_usd: float | None = Field(default=None, ge=0, le=10000)
     system_prompt: str | None = Field(default=None, max_length=20000)
     welcome_message: str | None = Field(default=None, max_length=4000)
     help_message: str | None = Field(default=None, max_length=4000)
@@ -97,6 +99,16 @@ class TestTelegramIn(BaseModel):
 class MaintenanceIn(BaseModel):
     action: Literal["cleanup_updates", "cleanup_logs", "requeue_failed_jobs"]
     older_than_days: int = Field(default=30, ge=1, le=3650)
+
+
+class ModelPriceIn(BaseModel):
+    model: str = Field(min_length=1, max_length=120)
+    input_per_million: float = Field(default=0, ge=0, le=10000)
+    output_per_million: float = Field(default=0, ge=0, le=10000)
+
+
+class AIPricingIn(BaseModel):
+    items: list[ModelPriceIn] = Field(default_factory=list)
 
 
 class CampaignPreviewIn(BaseModel):

@@ -61,6 +61,7 @@ def serialize_bot(
     public_base_url: str = "",
     worker_online: bool = False,
     detailed: bool = False,
+    ai_spend_today_usd: float | None = None,
 ) -> dict[str, Any]:
     data: dict[str, Any] = {
         "id": bot.id,
@@ -75,6 +76,7 @@ def serialize_bot(
         "ai_provider": bot.ai_provider,
         "ai_base_url": bot.ai_base_url,
         "ai_model": bot.ai_model,
+        "ai_daily_budget_usd": round(float(bot.ai_daily_budget_usd or 0), 4),
         "ai_configured": ai_is_configured(bot),
         "has_token": bool(bot.token_encrypted),
         "token_hint": bot_token_hint(bot),
@@ -95,6 +97,24 @@ def serialize_bot(
             {
                 "ai_temperature": bot.ai_temperature,
                 "ai_max_tokens": bot.ai_max_tokens,
+                "ai_spend_today_usd": round(float(ai_spend_today_usd or 0), 6),
+                "ai_budget_remaining_usd": (
+                    round(
+                        max(
+                            0.0,
+                            float(bot.ai_daily_budget_usd or 0)
+                            - float(ai_spend_today_usd or 0),
+                        ),
+                        6,
+                    )
+                    if float(bot.ai_daily_budget_usd or 0) > 0
+                    else None
+                ),
+                "ai_budget_exhausted": bool(
+                    float(bot.ai_daily_budget_usd or 0) > 0
+                    and float(ai_spend_today_usd or 0)
+                    >= float(bot.ai_daily_budget_usd or 0)
+                ),
                 "system_prompt": bot.system_prompt,
                 "welcome_message": bot.welcome_message,
                 "help_message": bot.help_message,

@@ -22,7 +22,7 @@ from ..models import (
     ProcessedUpdate,
     Subscriber,
 )
-from ..schemas import MaintenanceIn, SettingsIn
+from ..schemas import AIPricingIn, MaintenanceIn, SettingsIn
 from ..serializers import iso
 from ..services.logs import log_event
 from ..services.system import (
@@ -32,6 +32,7 @@ from ..services.system import (
     set_setting,
     worker_payload,
 )
+from ..services.usage import pricing_items, save_pricing
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 
@@ -52,6 +53,7 @@ def _settings_payload(db: Session, admin: Admin) -> dict:
     return {
         "public_base_url": base,
         "default_ai_base_url": get_setting(db, "default_ai_base_url", "https://api.openai.com/v1"),
+        "ai_pricing": pricing_items(db),
         "webhook_path_template": "/api/webhooks/telegram/{bot_id}/{secret}",
         "worker": worker_payload(db),
         "queue": queue_stats(db),
@@ -118,6 +120,25 @@ def update_settings(
     )
     db.commit()
     return _settings_payload(db, admin)
+
+
+@router.put("/ai-pricing")
+def update_ai_pricing(
+    payload: AIPricingIn,
+    db: Session = Depends(get_db),
+    admin: Admin = Depends(get_current_admin),
+):
+    items = save_pricing(db, payload.items)
+    log_event(
+        db,
+        "settings.ai_pricing_updated",
+        actor_type="admin",
+        actor_id=admin.id,
+        message=f"AI model pricing updated ({len(items)} models)",
+        details={"models": [item["model"] for item in items]},
+    )
+    db.commit()
+    return {"items": items}
 
 
 @router.post("/maintenance")

@@ -38,6 +38,7 @@ from ..services.ai import (
 from ..services.handling import bot_token, cancel_pending_jobs, ensure_runtime, get_context_files
 from ..services.logs import log_event
 from ..services.stats import activity_series, bot_ai_stats, outbox_stats
+from ..services.usage import bot_spend_today
 from ..services.system import (
     bot_count_map,
     public_base_url,
@@ -79,6 +80,7 @@ def _detail(db: Session, bot: Bot) -> dict[str, Any]:
         public_base_url=public_base_url(db),
         worker_online=worker_is_online(db),
         detailed=True,
+        ai_spend_today_usd=bot_spend_today(db, bot.id),
     )
 
 
@@ -186,6 +188,7 @@ async def create_bot(
         ai_base_url=payload.ai_base_url.strip(),
         ai_model=payload.ai_model.strip(),
         ai_api_key_encrypted=encrypt_secret(payload.ai_api_key),
+        ai_daily_budget_usd=payload.ai_daily_budget_usd,
         system_prompt=payload.system_prompt,
         welcome_message=payload.welcome_message,
         help_message=payload.help_message,
@@ -255,6 +258,7 @@ async def update_bot(
         "ai_model",
         "ai_temperature",
         "ai_max_tokens",
+        "ai_daily_budget_usd",
         "system_prompt",
         "welcome_message",
         "help_message",

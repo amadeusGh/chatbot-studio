@@ -76,6 +76,8 @@ class Bot(Base):
     )
     history_limit: Mapped[int] = mapped_column(Integer, default=12)
     context_max_chars: Mapped[int] = mapped_column(Integer, default=24000)
+    # Optional daily AI spend cap in USD. 0 disables the budget.
+    ai_daily_budget_usd: Mapped[float] = mapped_column(Float, default=0.0)
 
     webhook_secret: Mapped[str] = mapped_column(String(80), default="")
 
@@ -233,6 +235,7 @@ class AIJob(Base):
     __table_args__ = (
         Index("ix_ai_jobs_queue", "status", "available_at"),
         Index("ix_ai_jobs_bot", "bot_id", "status"),
+        Index("ix_ai_jobs_created", "created_at"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -252,6 +255,12 @@ class AIJob(Base):
     locked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     response_message_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    provider: Mapped[str] = mapped_column(String(30), default="")
+    model: Mapped[str] = mapped_column(String(120), default="")
+    prompt_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    completion_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    error_type: Mapped[str] = mapped_column(String(40), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

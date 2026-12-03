@@ -84,6 +84,40 @@ export function formatDuration(ms) {
   return `${(ms / 1000).toFixed(1)} s`
 }
 
+export function formatMoney(value, { precise = false } = {}) {
+  const number = Number(value || 0)
+  if (!number) return '$0.00'
+  const digits = precise || Math.abs(number) < 0.01 ? 4 : 2
+  return `$${number.toLocaleString(undefined, {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits
+  })}`
+}
+
+export function formatTokens(value) {
+  const number = Number(value || 0)
+  if (number >= 1_000_000) return `${(number / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
+  if (number >= 1_000) return `${(number / 1000).toFixed(1).replace(/\.0$/, '')}k`
+  return number.toLocaleString()
+}
+
+export function aiErrorLabel(type) {
+  const map = {
+    auth: 'Authentication',
+    rate_limit: 'Rate limit',
+    timeout: 'Timeout',
+    provider: 'Provider outage',
+    network: 'Network error',
+    empty_response: 'Empty response',
+    invalid_response: 'Invalid response',
+    not_configured: 'Not configured',
+    budget: 'Budget exhausted',
+    worker: 'Worker error',
+    other: 'Other'
+  }
+  return map[type] || type || 'Other'
+}
+
 export function initials(name) {
   const clean = (name || '').trim()
   if (!clean) return '?'

@@ -31,6 +31,7 @@ from ..services.system import (
     worker_is_online,
     worker_payload,
 )
+from ..services.usage import ai_usage_report
 
 router = APIRouter(prefix="/api/stats", tags=["stats"])
 
@@ -207,3 +208,13 @@ def activity(
     _admin: Admin = Depends(get_current_admin),
 ):
     return {"items": activity_series(db, days=days, bot_id=bot_id), "days": days}
+
+
+@router.get("/ai-usage")
+def ai_usage(
+    days: int = 7,
+    bot_id: int | None = None,
+    db: Session = Depends(get_db),
+    _admin: Admin = Depends(get_current_admin),
+):
+    return ai_usage_report(db, days=days, bot_id=bot_id)

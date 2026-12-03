@@ -24,6 +24,7 @@ from ..models import (
 from ..security import decrypt_secret
 from .ai import ai_is_configured
 from .logs import log_event
+from .usage import budget_state
 
 UNSUPPORTED_LABELS = {
     "photo": "Photo",
@@ -138,6 +139,28 @@ def enqueue_ai_job(
     existing = db.scalar(select(AIJob).where(AIJob.message_id == message.id))
     if existing is not None:
         return existing
+
+    budget = budget_state(db, bot)
+    if budget["exhausted"]:
+        conversation.needs_reply = True
+        message.error = "Daily AI budget exhausted. Reply manually or raise the limit in bot settings."
+        log_event(
+            db,
+            "ai.budget_exhausted",
+            level="warning",
+            bot_id=bot.id,
+            message=(
+                f"Daily AI budget exhausted for '{bot.name}': "
+                f"${budget['spent_today_usd']:.4f} of ${budget['budget_usd']:.2f}"
+            ),
+            details={
+                "conversation_id": conversation.id,
+                "message_id": message.id,
+                "spent_today_usd": budget["spent_today_usd"],
+                "budget_usd": budget["budget_usd"],
+            },
+        )
+        return None
 
     job = AIJob(
         bot_id=bot.id,

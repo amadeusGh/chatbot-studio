@@ -29,6 +29,10 @@ const form = reactive({
   default_ai_base_url: ''
 })
 
+const pricing = ref([])
+const pricingSaving = ref(false)
+const pricingError = ref('')
+
 const password = reactive({
   current: '',
   next: '',
@@ -65,6 +69,7 @@ function apply(payload) {
   data.value = payload
   form.public_base_url = payload.public_base_url || ''
   form.default_ai_base_url = payload.default_ai_base_url || 'https://api.openai.com/v1'
+  pricing.value = (payload.ai_pricing || []).map((item) => ({ ...item }))
 }
 
 async function load({ silent = false } = {}) {
@@ -96,6 +101,41 @@ async function saveSettings() {
     toast.error(err.message)
   } finally {
     saving.value = false
+  }
+}
+
+function addPrice() {
+  pricing.value.push({
+    model: '',
+    input_per_million: 0,
+    output_per_million: 0
+  })
+}
+
+function removePrice(index) {
+  pricing.value.splice(index, 1)
+}
+
+async function savePricing() {
+  pricingSaving.value = true
+  pricingError.value = ''
+  try {
+    const updated = await api.put('/api/settings/ai-pricing', {
+      items: pricing.value
+        .filter((item) => item.model.trim())
+        .map((item) => ({
+          model: item.model.trim(),
+          input_per_million: Number(item.input_per_million) || 0,
+          output_per_million: Number(item.output_per_million) || 0
+        }))
+    })
+    pricing.value = (updated.items || []).map((item) => ({ ...item }))
+    toast.success('AI model pricing saved')
+  } catch (err) {
+    pricingError.value = err.message
+    toast.error(err.message)
+  } finally {
+    pricingSaving.value = false
   }
 }
 
@@ -482,6 +522,103 @@ python3 worker.py</pre>
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card mt-16">
+        <div class="card-header">
+          <div>
+            <h3>AI model pricing</h3>
+            <div class="sub">
+              USD per one million tokens. Used for cost estimates and daily budgets.
+            </div>
+          </div>
+          <span class="badge badge--indigo">{{ pricing.length }} models</span>
+        </div>
+        <div class="card-body">
+          <div v-if="pricing.length" class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th>Model</th>
+                  <th style="width: 150px">Input / 1M</th>
+                  <th style="width: 150px">Output / 1M</th>
+                  <th style="width: 48px"></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(row, index) in pricing" :key="`${index}-${row.model}`">
+                  <td>
+                    <input
+                      v-model="row.model"
+                      class="input input-sm mono"
+                      placeholder="gpt-4o-mini"
+                    />
+                  </td>
+                  <td>
+                    <input
+                      v-model.number="row.input_per_million"
+                      class="input input-sm"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                    />
+                  </td>
+                  <td>
+                    <input
+                      v-model.number="row.output_per_million"
+                      class="input input-sm"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                    />
+                  </td>
+                  <td>
+                    <button
+                      class="btn btn-ghost btn-icon btn-sm"
+                      type="button"
+                      title="Remove model"
+                      @click="removePrice(index)"
+                    >
+                      <Icon name="trash" :size="13" />
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div v-else class="hint">No model prices configured. Saving restores the built-in defaults.</div>
+
+          <div class="flex between gap-12 wrap mt-12">
+            <div class="hint" style="max-width: 560px">
+              Matching is forgiving: <span class="inline-code">gpt-4o-mini-2024-07-18</span>
+              inherits the price of <span class="inline-code">gpt-4o-mini</span>. Longest match
+              wins, so <span class="inline-code">gpt-4o</span> never shadows the mini variant.
+              Self-hosted and Ollama models should use zero.
+            </div>
+            <button class="btn btn-secondary btn-sm" type="button" @click="addPrice">
+              <Icon name="plus" :size="13" />
+              Add model
+            </button>
+          </div>
+
+          <div v-if="pricingError" class="banner banner--red mt-12" style="margin-bottom: 0">
+            <Icon name="alert-circle" :size="15" />
+            <div class="grow">{{ pricingError }}</div>
+          </div>
+
+          <div class="settings-actions">
+            <button
+              class="btn btn-primary"
+              type="button"
+              :disabled="pricingSaving"
+              @click="savePricing"
+            >
+              <span v-if="pricingSaving" class="spinner"></span>
+              <Icon v-else name="check" :size="15" />
+              {{ pricingSaving ? 'Saving…' : 'Save pricing' }}
+            </button>
           </div>
         </div>
       </div>

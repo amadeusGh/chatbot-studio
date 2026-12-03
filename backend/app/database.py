@@ -56,6 +56,31 @@ def init_db() -> None:
 
     models.Base.metadata.create_all(bind=engine)
 
+    # Additive migrations for databases created before these columns existed.
+    # SQLite cannot add a NOT NULL column without a default, so every new
+    # column is either nullable or has one.
+    with engine.connect() as conn:
+        def ensure_column(table: str, column: str, ddl: str) -> None:
+            existing = {
+                row[1] for row in conn.exec_driver_sql(f"PRAGMA table_info({table})")
+            }
+            if column not in existing:
+                conn.exec_driver_sql(
+                    f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"
+                )
+
+        ensure_column("bots", "ai_daily_budget_usd", "FLOAT DEFAULT 0")
+        ensure_column("ai_jobs", "provider", "VARCHAR(30) DEFAULT ''")
+        ensure_column("ai_jobs", "model", "VARCHAR(120) DEFAULT ''")
+        ensure_column("ai_jobs", "prompt_tokens", "INTEGER")
+        ensure_column("ai_jobs", "completion_tokens", "INTEGER")
+        ensure_column("ai_jobs", "cost_usd", "FLOAT")
+        ensure_column("ai_jobs", "error_type", "VARCHAR(40) DEFAULT ''")
+        conn.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_ai_jobs_created ON ai_jobs(created_at)"
+        )
+        conn.commit()
+
     # Create FTS5 virtual table for message search (idempotent)
     with engine.connect() as conn:
         conn.exec_driver_sql(
@@ -110,3 +135,7 @@ def init_db() -> None:
             db.add(AppSetting(key="public_base_url", value=""))
         if db.get(AppSetting, "default_ai_base_url") is None:
             db.add(AppSetting(key="default_ai_base_url", value="https://api.openai.com/v1"))
+        if db.get(AppSetting, "ai_model_pricing") is None:
+            from .services.usage import default_pricing_json
+
+            db.add(AppSetting(key="ai_model_pricing", value=default_pricing_json()))

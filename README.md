@@ -63,6 +63,7 @@ markup, no vendor lock-in.
 | **Human takeover** | Send a reply as the bot at any point. Pending AI jobs are cancelled and duplicate replies are prevented. |
 | **Per-bot knowledge** | Upload `.txt` / `.md` files or write notes in the browser. Content is injected into the system prompt with a configurable character budget. |
 | **Outbound broadcasts** | Send one message to all subscribers, recently active users or a tagged segment. Preview the reach, schedule it, and watch delivery progress per recipient. |
+| **Cost visibility & budgets** | See tokens and estimated spend by provider, model and bot, plus latency, AI-vs-manual reply share and provider errors. An optional per-bot daily USD budget parks new messages for manual replies once it is exhausted. |
 | **Full audit trail** | Every admin, bot, worker and system action is logged with severity, actor and structured details. |
 | **No dependency overload** | Vue 3 + Vite on the front end, FastAPI + SQLAlchemy on the back end, raw Telegram Bot API over `httpx`, SQLite in WAL mode. |
 
@@ -71,6 +72,10 @@ markup, no vendor lock-in.
 | Conversations & manual takeover | Bot settings |
 | :---: | :---: |
 | ![Chats](docs/screenshots/chats.png) | ![Bot settings](docs/screenshots/bot-settings.png) |
+
+| AI usage & cost analytics | Model pricing & budgets |
+| :---: | :---: |
+| ![AI usage](docs/screenshots/ai-usage.png) | ![Settings](docs/screenshots/settings.png) |
 
 | Broadcasts & audience preview | Delivery progress |
 | :---: | :---: |
@@ -117,6 +122,12 @@ markup, no vendor lock-in.
 - Per-bot model, base URL, temperature, max tokens, history depth and context budget.
 - System prompt, welcome message and help message editable from the UI.
 - Context files (`.txt`, `.md`, `.rst`) and quick browser notes, with source character counts.
+- **Usage analytics**: prompt/completion tokens, estimated USD cost and latency are stored
+  for every AI job, with breakdowns by provider, model and bot on the dashboard.
+- **Model pricing** editable in Settings (USD per million tokens) with forgiving model-name
+  matching, so dated model IDs inherit their base model's price.
+- **Optional daily budgets** per bot. When the cap is reached, new messages are flagged
+  **Needs reply** instead of calling the provider, and the event is written to the audit log.
 
 ### Observability
 

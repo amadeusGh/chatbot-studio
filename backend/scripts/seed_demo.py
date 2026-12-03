@@ -19,8 +19,11 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
 
+from sqlalchemy import select  # noqa: E402
+
 from app.database import init_db, session_scope, utcnow  # noqa: E402
 from app.models import (  # noqa: E402
+    AIJob,
     Bot,
     ContextFile,
     Conversation,
@@ -47,6 +50,7 @@ def make_bot(db, *, name, username, description, status, desired, ai=True):
         ai_base_url="https://api.openai.com/v1" if ai else "",
         ai_model="gpt-4o-mini" if ai else "",
         ai_api_key_encrypted=encrypt_secret("sk-demo-placeholder") if ai else "",
+        ai_daily_budget_usd=5.0 if ai else 0.0,
         system_prompt=(
             "You are a friendly support assistant for Acme Outdoor. "
             "Answer briefly and use the reference material when relevant."
@@ -143,6 +147,58 @@ def make_conversation(db, bot, *, telegram_id, first, last, username, messages, 
         last_inbound and (not last_outbound or last_outbound.created_at < last_inbound.created_at)
     )
     return conversation
+
+
+def make_usage_jobs(db, bot) -> None:
+    """Create completed and failed AI runs so analytics has realistic history."""
+    messages = list(
+        db.scalars(
+            select(Message)
+            .where(Message.bot_id == bot.id, Message.direction == "inbound")
+            .order_by(Message.created_at.asc())
+        )
+    )
+    for index, message in enumerate(messages):
+        ai_reply = db.scalar(
+            select(Message)
+            .where(
+                Message.conversation_id == message.conversation_id,
+                Message.direction == "outbound",
+                Message.ai_generated.is_(True),
+                Message.created_at > message.created_at,
+            )
+            .limit(1)
+        )
+        conversation = db.get(Conversation, message.conversation_id)
+        if ai_reply is None and not (conversation and conversation.needs_reply):
+            continue
+        prompt_tokens = 1600 + index * 430
+        completion_tokens = 180 + index * 35
+        completed = ai_reply is not None
+        cost = round(
+            prompt_tokens / 1_000_000 * 0.15
+            + completion_tokens / 1_000_000 * 0.60,
+            8,
+        )
+        job = AIJob(
+            bot_id=bot.id,
+            conversation_id=message.conversation_id,
+            message_id=message.id,
+            status="done" if completed else "failed",
+            attempts=1,
+            provider="openai",
+            model="gpt-4o-mini",
+            prompt_tokens=prompt_tokens if completed else None,
+            completion_tokens=completion_tokens if completed else None,
+            cost_usd=cost if completed else None,
+            latency_ms=640 + index * 95 if completed else None,
+            error_type="" if completed else ("rate_limit" if index % 2 else "timeout"),
+            error="" if completed else "Provider temporarily unavailable",
+            response_message_id=ai_reply.id if ai_reply is not None else None,
+            created_at=message.created_at,
+            completed_at=message.created_at + timedelta(seconds=2),
+        )
+        db.add(job)
 
 
 def main() -> None:
@@ -258,6 +314,8 @@ def main() -> None:
             message="Bot 'Sales Copilot' settings updated",
             details={"fields": ["description", "system_prompt"]},
         )
+
+        make_usage_jobs(db, support)
 
         log_event(
             db,

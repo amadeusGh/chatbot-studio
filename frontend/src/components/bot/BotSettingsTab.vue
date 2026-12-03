@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import Icon from '../Icon.vue'
 import CopyField from '../CopyField.vue'
 import { api } from '../../lib/api'
-import { providerDefaults, providerLabel } from '../../lib/format'
+import { formatMoney, providerDefaults, providerLabel } from '../../lib/format'
 import { useToastStore } from '../../stores/toast'
 import { useConfirmStore } from '../../stores/confirm'
 
@@ -46,6 +46,7 @@ const form = reactive({
   ai_model: '',
   ai_temperature: 0.7,
   ai_max_tokens: 1024,
+  ai_daily_budget_usd: 0,
   system_prompt: '',
   welcome_message: '',
   help_message: '',
@@ -63,6 +64,7 @@ function reset() {
     ai_model: props.bot.ai_model || '',
     ai_temperature: props.bot.ai_temperature ?? 0.7,
     ai_max_tokens: props.bot.ai_max_tokens ?? 1024,
+    ai_daily_budget_usd: props.bot.ai_daily_budget_usd ?? 0,
     system_prompt: props.bot.system_prompt || '',
     welcome_message: props.bot.welcome_message || '',
     help_message: props.bot.help_message || '',
@@ -86,6 +88,15 @@ const tokenHint = computed(() => props.bot.token_hint || 'No token stored')
 const keyHint = computed(() => props.bot.ai_key_hint || 'No API key stored')
 const aiReady = computed(() => Boolean(form.ai_base_url.trim() && form.ai_model.trim()))
 const contextChars = computed(() => Number(form.context_max_chars) || 0)
+const budgetExhausted = computed(() => Boolean(props.bot.ai_budget_exhausted))
+const budgetSummary = computed(() => {
+  const budget = Number(form.ai_daily_budget_usd) || 0
+  const spent = Number(props.bot.ai_spend_today_usd) || 0
+  if (budget > 0) {
+    return `${formatMoney(spent)} spent today of ${formatMoney(budget)}.`
+  }
+  return `${formatMoney(spent)} spent today. Set 0 for no limit.`
+})
 
 function pickProvider(provider) {
   form.ai_provider = provider
@@ -97,6 +108,10 @@ function pickProvider(provider) {
 function clamp() {
   form.ai_temperature = Math.min(2, Math.max(0, Number(form.ai_temperature) || 0))
   form.ai_max_tokens = Math.min(32768, Math.max(1, Math.round(Number(form.ai_max_tokens) || 1024)))
+  form.ai_daily_budget_usd = Math.min(
+    10000,
+    Math.max(0, Math.round((Number(form.ai_daily_budget_usd) || 0) * 100) / 100)
+  )
   form.history_limit = Math.min(100, Math.max(0, Math.round(Number(form.history_limit) || 0)))
   form.context_max_chars = Math.min(
     200000,
@@ -123,6 +138,7 @@ async function save() {
       ai_model: form.ai_model.trim(),
       ai_temperature: form.ai_temperature,
       ai_max_tokens: form.ai_max_tokens,
+      ai_daily_budget_usd: form.ai_daily_budget_usd,
       system_prompt: form.system_prompt,
       welcome_message: form.welcome_message,
       help_message: form.help_message,
@@ -448,6 +464,34 @@ async function removeBot() {
               <label class="label">Max reply tokens</label>
               <input v-model.number="form.ai_max_tokens" class="input" type="number" min="1" max="32768" />
               <div class="hint">Upper bound for each generated answer.</div>
+            </div>
+            <div class="field span-2">
+              <label class="label">Daily AI budget (USD)</label>
+              <input
+                v-model.number="form.ai_daily_budget_usd"
+                class="input"
+                type="number"
+                min="0"
+                max="10000"
+                step="0.01"
+                style="max-width: 190px"
+              />
+              <div class="hint">
+                {{ budgetSummary }} When the budget is exhausted, new messages stay in the
+                manual reply queue instead of calling the AI provider.
+              </div>
+            </div>
+          </div>
+
+          <div v-if="budgetExhausted" class="banner banner--amber mt-16" style="margin-bottom: 0">
+            <Icon name="alert-triangle" :size="16" />
+            <div class="grow">
+              <div class="banner-title">Daily AI budget reached</div>
+              <div class="banner-text">
+                {{ formatMoney(bot.ai_spend_today_usd) }} of
+                {{ formatMoney(bot.ai_daily_budget_usd) }} used today. Raise the limit, wait for
+                the daily reset, or reply manually from the Chats tab.
+              </div>
             </div>
           </div>
 

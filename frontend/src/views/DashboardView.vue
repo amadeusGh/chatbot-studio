@@ -7,8 +7,18 @@ import StatusBadge from '../components/StatusBadge.vue'
 import StatCard from '../components/StatCard.vue'
 import ActivityChart from '../components/ActivityChart.vue'
 import EmptyState from '../components/EmptyState.vue'
-import { api } from '../lib/api'
-import { formatDuration, formatNumber, messagePreview, relativeTime, truncate } from '../lib/format'
+import { api, buildQuery } from '../lib/api'
+import {
+  aiErrorLabel,
+  formatDuration,
+  formatMoney,
+  formatNumber,
+  formatTokens,
+  messagePreview,
+  providerLabel,
+  relativeTime,
+  truncate
+} from '../lib/format'
 import { useToastStore } from '../stores/toast'
 import { useSystemStore } from '../stores/system'
 
@@ -17,6 +27,9 @@ const toast = useToastStore()
 const system = useSystemStore()
 
 const data = ref(null)
+const usage = ref(null)
+const usageLoading = ref(true)
+const usageDays = ref(7)
 const loading = ref(true)
 const error = ref('')
 let timer = null
@@ -29,6 +42,25 @@ const queue = computed(() => data.value?.queue || system.queue)
 const seriesTotal = computed(() =>
   series.value.reduce((total, day) => total + (day.total || 0), 0)
 )
+const usageTotals = computed(() => usage.value?.totals || {})
+const usageSeries = computed(() => usage.value?.series || [])
+const usageHasData = computed(() => (usageTotals.value.requests || 0) > 0)
+const exhaustedBots = computed(() =>
+  (usage.value?.bots || []).filter((bot) => bot.exhausted)
+)
+
+async function loadUsage() {
+  usageLoading.value = true
+  try {
+    usage.value = await api.get(
+      `/api/stats/ai-usage${buildQuery({ days: usageDays.value })}`
+    )
+  } catch {
+    usage.value = null
+  } finally {
+    usageLoading.value = false
+  }
+}
 
 async function load(silent = false) {
   if (!silent) loading.value = true
@@ -41,6 +73,18 @@ async function load(silent = false) {
   } finally {
     loading.value = false
   }
+  loadUsage()
+}
+
+function changeUsageDays(days) {
+  if (usageDays.value === days) return
+  usageDays.value = days
+  loadUsage()
+}
+
+function budgetPercent(bot) {
+  if (!bot.budget_usd) return 0
+  return Math.min(100, Math.round((bot.spent_today_usd / bot.budget_usd) * 100))
 }
 
 function openChats(conversation) {
@@ -255,6 +299,196 @@ onUnmounted(() => {
                 <span class="dot"></span>
                 {{ worker.online ? 'Heartbeat healthy' : 'No heartbeat' }}
               </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card mt-16">
+      <div class="card-header">
+        <div>
+          <h3>AI usage &amp; cost</h3>
+          <div class="sub">
+            Tokens, estimated spend and provider reliability across your bots
+          </div>
+        </div>
+        <div class="flex gap-8 items-center wrap">
+          <div class="segmented">
+            <button
+              v-for="option in [7, 14, 30]"
+              :key="option"
+              type="button"
+              :class="{ active: usageDays === option }"
+              @click="changeUsageDays(option)"
+            >
+              {{ option }}d
+            </button>
+          </div>
+          <RouterLink to="/settings" class="link-arrow tiny">
+            Model pricing <Icon name="arrow-right" :size="12" />
+          </RouterLink>
+        </div>
+      </div>
+      <div class="card-body">
+        <div v-if="exhaustedBots.length" class="banner banner--amber" style="margin-bottom: 14px">
+          <Icon name="alert-triangle" :size="17" />
+          <div class="grow">
+            <div class="banner-title">
+              {{ exhaustedBots.length }} bot{{ exhaustedBots.length === 1 ? '' : 's' }}
+              reached the daily AI budget
+            </div>
+            <div class="banner-text">
+              New messages are kept for manual replies until the budget resets at midnight.
+              Raise the limit in bot settings or reply from the Chats tab.
+            </div>
+          </div>
+        </div>
+
+        <div class="usage-metrics">
+          <div class="usage-metric">
+            <span class="usage-k">Estimated spend</span>
+            <span class="usage-v">{{ formatMoney(usageTotals.cost_usd) }}</span>
+            <span class="usage-foot">last {{ usageDays }} days</span>
+          </div>
+          <div class="usage-metric">
+            <span class="usage-k">Tokens processed</span>
+            <span class="usage-v">{{ formatTokens(usageTotals.tokens) }}</span>
+            <span class="usage-foot">
+              {{ formatTokens(usageTotals.prompt_tokens || 0) }} in ·
+              {{ formatTokens(usageTotals.completion_tokens || 0) }} out
+            </span>
+          </div>
+          <div class="usage-metric">
+            <span class="usage-k">Average latency</span>
+            <span class="usage-v">{{ formatDuration(usageTotals.avg_latency_ms) }}</span>
+            <span class="usage-foot">
+              {{ formatNumber(usageTotals.done || 0) }} successful replies
+            </span>
+          </div>
+          <div class="usage-metric">
+            <span class="usage-k">AI vs manual</span>
+            <span class="usage-v">
+              {{ usageTotals.ai_share === null || usageTotals.ai_share === undefined ? '—' : `${usageTotals.ai_share}%` }}
+            </span>
+            <span class="usage-foot">
+              {{ formatNumber(usageTotals.ai_replies || 0) }} AI ·
+              {{ formatNumber(usageTotals.manual_replies || 0) }} manual
+            </span>
+          </div>
+        </div>
+
+        <div class="usage-chart mt-16">
+          <div class="flex between gap-12 wrap mb-8">
+            <span class="hint">Estimated cost per day</span>
+            <span class="chart-legend">
+              <span class="key"><span class="swatch" style="background: #f59e0b"></span>Estimated spend</span>
+            </span>
+          </div>
+          <div v-if="usageLoading && !usage" class="skeleton" style="height: 170px"></div>
+          <div v-else-if="!usageHasData" class="empty" style="padding: 26px 16px">
+            <div class="empty-icon" style="background: var(--accent-soft); color: var(--accent)">
+              <Icon name="cpu" :size="20" />
+            </div>
+            <h4>No AI usage in this period</h4>
+            <p>Usage, tokens and estimated spend appear after the worker generates a reply.</p>
+          </div>
+          <ActivityChart
+            v-else
+            :series="usageSeries"
+            :height="175"
+            primary-key="cost_usd"
+            primary-label="estimated cost"
+            primary-color="#f59e0b"
+            :format-value="formatMoney"
+            aria-label="Daily estimated AI spend"
+          />
+        </div>
+
+        <div v-if="usageHasData" class="usage-breakdown mt-16">
+          <div class="usage-block">
+            <div class="usage-block-title">By provider</div>
+            <div
+              v-for="provider in (usage?.providers || []).slice(0, 6)"
+              :key="provider.provider"
+              class="usage-row"
+            >
+              <div class="usage-row-main">
+                <span class="usage-name">{{ providerLabel(provider.provider) }}</span>
+                <span class="hint">
+                  {{ formatNumber(provider.requests) }} calls ·
+                  {{ formatTokens(provider.tokens) }} tokens
+                </span>
+              </div>
+              <span class="usage-amount">{{ formatMoney(provider.cost_usd) }}</span>
+            </div>
+            <div v-if="!usage?.providers?.length" class="hint">No provider data yet.</div>
+          </div>
+
+          <div class="usage-block">
+            <div class="usage-block-title">By model</div>
+            <div
+              v-for="model in (usage?.models || []).slice(0, 6)"
+              :key="`${model.provider}:${model.model}`"
+              class="usage-row"
+            >
+              <div class="usage-row-main">
+                <span class="usage-name mono">{{ model.model }}</span>
+                <span class="hint">
+                  {{ providerLabel(model.provider) }} · {{ formatNumber(model.requests) }} calls ·
+                  {{ formatTokens(model.tokens) }} tokens
+                </span>
+              </div>
+              <span class="usage-amount">{{ formatMoney(model.cost_usd) }}</span>
+            </div>
+            <div v-if="!usage?.models?.length" class="hint">No model data yet.</div>
+          </div>
+
+          <div class="usage-block">
+            <div class="usage-block-title">Bots &amp; budgets</div>
+            <div
+              v-for="bot in (usage?.bots || []).slice(0, 6)"
+              :key="bot.id"
+              class="usage-row"
+            >
+              <div class="usage-row-main">
+                <span class="usage-name truncate">{{ bot.name }}</span>
+                <span v-if="bot.budget_usd" class="hint">
+                  {{ formatMoney(bot.spent_today_usd) }} today of
+                  {{ formatMoney(bot.budget_usd) }} · {{ formatMoney(bot.cost_usd) }} in period
+                </span>
+                <span v-else class="hint">
+                  {{ formatMoney(bot.cost_usd) }} · {{ formatTokens(bot.tokens) }} tokens
+                </span>
+                <div v-if="bot.budget_usd" class="progress mt-8" style="height: 4px">
+                  <div
+                    class="progress-bar"
+                    :class="{ 'progress-bar--red': bot.exhausted }"
+                    :style="{ width: `${budgetPercent(bot)}%` }"
+                  ></div>
+                </div>
+              </div>
+              <span v-if="bot.exhausted" class="badge badge--red">Exhausted</span>
+              <span v-else class="usage-amount">{{ formatMoney(bot.cost_usd) }}</span>
+            </div>
+            <div v-if="!usage?.bots?.length" class="hint">No bot usage yet.</div>
+          </div>
+
+          <div class="usage-block">
+            <div class="usage-block-title">Provider errors</div>
+            <div
+              v-for="error in usage?.errors || []"
+              :key="error.type"
+              class="usage-row"
+            >
+              <div class="usage-row-main">
+                <span class="usage-name">{{ aiErrorLabel(error.type) }}</span>
+                <span class="hint">failed AI requests</span>
+              </div>
+              <span class="usage-amount danger-text">{{ formatNumber(error.count) }}</span>
+            </div>
+            <div v-if="!usage?.errors?.length" class="hint">
+              No provider errors in this period.
             </div>
           </div>
         </div>

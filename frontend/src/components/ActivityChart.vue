@@ -3,7 +3,15 @@ import { computed } from 'vue'
 
 const props = defineProps({
   series: { type: Array, default: () => [] },
-  height: { type: Number, default: 190 }
+  height: { type: Number, default: 190 },
+  primaryKey: { type: String, default: 'inbound' },
+  secondaryKey: { type: String, default: 'outbound' },
+  primaryLabel: { type: String, default: 'incoming' },
+  secondaryLabel: { type: String, default: 'outgoing' },
+  primaryColor: { type: String, default: '#6366f1' },
+  secondaryColor: { type: String, default: '#10b981' },
+  formatValue: { type: Function, default: null },
+  ariaLabel: { type: String, default: 'Messages over time' }
 })
 
 const WIDTH = 760
@@ -12,31 +20,48 @@ const PAD_TOP = 16
 const PAD_BOTTOM = 28
 
 const chartHeight = computed(() => props.height - PAD_TOP - PAD_BOTTOM)
+const hasSecondary = computed(
+  () =>
+    Boolean(props.secondaryKey) &&
+    props.series.some((day) => Number(day[props.secondaryKey] || 0) > 0)
+)
+
 const maxValue = computed(() => {
-  const values = props.series.flatMap((day) => [day.inbound || 0, day.outbound || 0])
-  const max = Math.max(...values, 1)
-  return Math.max(4, Math.ceil(max / 4) * 4)
+  const values = props.series.flatMap((day) => {
+    const items = [Number(day[props.primaryKey] || 0)]
+    if (hasSecondary.value) items.push(Number(day[props.secondaryKey] || 0))
+    return items
+  })
+  const raw = Math.max(...values, 0)
+  if (raw <= 0) return 4
+  if (raw < 1) return Math.ceil(raw * 100) / 100
+  return Math.max(4, Math.ceil(raw / 4) * 4)
 })
 
 const groupWidth = computed(() => (WIDTH - PAD_X * 2) / Math.max(props.series.length, 1))
-const barWidth = computed(() => Math.max(4, Math.min(14, groupWidth.value * 0.28)))
+const barWidth = computed(() => {
+  const share = hasSecondary.value ? 0.28 : 0.42
+  return Math.max(4, Math.min(16, groupWidth.value * share))
+})
 
 const bars = computed(() =>
   props.series.map((day, index) => {
     const center = PAD_X + groupWidth.value * index + groupWidth.value / 2
-    const inboundHeight = ((day.inbound || 0) / maxValue.value) * chartHeight.value
-    const outboundHeight = ((day.outbound || 0) / maxValue.value) * chartHeight.value
+    const primary = Number(day[props.primaryKey] || 0)
+    const secondary = hasSecondary.value ? Number(day[props.secondaryKey] || 0) : 0
+    const primaryHeight = (primary / maxValue.value) * chartHeight.value
+    const secondaryHeight = (secondary / maxValue.value) * chartHeight.value
     return {
       ...day,
       center,
-      inbound: day.inbound || 0,
-      outbound: day.outbound || 0,
-      inboundX: center - barWidth.value - 1,
-      outboundX: center + 1,
-      inboundY: PAD_TOP + chartHeight.value - inboundHeight,
-      outboundY: PAD_TOP + chartHeight.value - outboundHeight,
-      inboundH: inboundHeight,
-      outboundH: outboundHeight
+      primary,
+      secondary,
+      primaryX: hasSecondary.value ? center - barWidth.value - 1 : center - barWidth.value / 2,
+      secondaryX: center + 1,
+      primaryY: PAD_TOP + chartHeight.value - primaryHeight,
+      secondaryY: PAD_TOP + chartHeight.value - secondaryHeight,
+      primaryH: primaryHeight,
+      secondaryH: secondaryHeight
     }
   })
 )
@@ -53,10 +78,14 @@ const labels = computed(() => {
   })
 })
 
+function displayValue(value) {
+  return props.formatValue ? props.formatValue(value) : Math.round(value).toLocaleString()
+}
+
 const gridLines = computed(() =>
   [0, 0.5, 1].map((ratio) => ({
     y: PAD_TOP + chartHeight.value * ratio,
-    value: Math.round(maxValue.value * (1 - ratio))
+    value: maxValue.value * (1 - ratio)
   }))
 )
 </script>
@@ -66,7 +95,7 @@ const gridLines = computed(() =>
     class="chart-svg"
     :viewBox="`0 0 ${WIDTH} ${PAD_TOP + chartHeight + PAD_BOTTOM}`"
     role="img"
-    aria-label="Messages over time"
+    :aria-label="ariaLabel"
   >
     <g>
       <line
@@ -88,30 +117,31 @@ const gridLines = computed(() =>
         fill="#9aa3b2"
         text-anchor="end"
       >
-        {{ line.value }}
+        {{ displayValue(line.value) }}
       </text>
     </g>
 
     <g v-for="bar in bars" :key="bar.date">
       <rect
-        :x="bar.inboundX"
-        :y="bar.inboundY"
+        :x="bar.primaryX"
+        :y="bar.primaryY"
         :width="barWidth"
-        :height="Math.max(bar.inboundH, bar.inbound > 0 ? 2 : 0)"
+        :height="Math.max(bar.primaryH, bar.primary > 0 ? 2 : 0)"
         rx="3"
-        fill="#6366f1"
+        :fill="primaryColor"
       >
-        <title>{{ bar.label }} — {{ bar.inbound }} incoming</title>
+        <title>{{ bar.label }} — {{ displayValue(bar.primary) }} {{ primaryLabel }}</title>
       </rect>
       <rect
-        :x="bar.outboundX"
-        :y="bar.outboundY"
+        v-if="hasSecondary"
+        :x="bar.secondaryX"
+        :y="bar.secondaryY"
         :width="barWidth"
-        :height="Math.max(bar.outboundH, bar.outbound > 0 ? 2 : 0)"
+        :height="Math.max(bar.secondaryH, bar.secondary > 0 ? 2 : 0)"
         rx="3"
-        fill="#10b981"
+        :fill="secondaryColor"
       >
-        <title>{{ bar.label }} — {{ bar.outbound }} outgoing</title>
+        <title>{{ bar.label }} — {{ displayValue(bar.secondary) }} {{ secondaryLabel }}</title>
       </rect>
     </g>
 

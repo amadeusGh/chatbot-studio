@@ -16,6 +16,11 @@ the project adheres to [Semantic Versioning](https://semver.org/).
 - Per-bot conversation tags with colors, assignment and filtering.
 - Canned responses managed in bot settings and insertable from the chat composer.
 - Webhook URL tester that posts a fake update to the registered endpoint.
+- AI usage analytics: prompt/completion tokens, estimated USD cost, latency, AI-vs-manual
+  reply share and provider error buckets, with breakdowns by provider, model and bot.
+- Editable model pricing table (USD per million tokens) with forgiving model-name matching.
+- Optional per-bot daily AI budget. Exhausted budgets flag conversations as **Needs reply**
+  instead of calling the provider, and log an audit event.
 
 ### Planned
 
